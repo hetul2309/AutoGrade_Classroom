@@ -2629,6 +2629,139 @@ async def edit_grade_manually(
 
 
 @app.post(
+    "/admin/assignments/{id}/submissions/upload",
+    response_model=AdminGradeItem,
+    tags=["Admin"],
+)
+async def upload_student_submission_by_teacher(
+    id: int,
+    student_id: int = Form(...),
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_db),
+    current_user: Student = Depends(get_current_user),
+):
+    """
+    Teacher/Admin uploads a .ipynb notebook on behalf of a specific student for an assignment
+    (e.g., student missed deadline, offline turn-in).
+    Bypasses deadline checks, sets status to 'pending', deletes previous grade (if any),
+    and returns an AdminGradeItem ready for single Recheck or batch grading.
+    """
+    # 1. Validate file format
+    if not file.filename or not file.filename.endswith(".ipynb"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file type. Only Jupyter notebook files (.ipynb) are allowed.",
+        )
+
+    # 2. Check assignment exists and authorization
+    assignment = await session.get(Assignment, id)
+    if not assignment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+
+    if assignment.class_id:
+        if not await is_user_teacher_or_admin(assignment.class_id, current_user, session):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied. Only teachers or admins can upload on behalf of students.",
+            )
+    elif current_user.role != UserRole.admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied. Admin role required.")
+
+    # 3. Check student exists
+    student = await session.get(Student, student_id)
+    if not student:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
+
+    # 4. Save file to storage
+    upload_dir = Path(settings.UPLOAD_DIR) / f"assignment_{id}"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    clean_filename = Path(file.filename).name
+    saved_path = upload_dir / f"student_{student_id}_{clean_filename}"
+
+    with open(saved_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    # Upload notebook to Cloudinary as raw file if configured
+    cloud_url = None
+    cloud_pub_id = None
+    try:
+        cloud_res = await upload_file_to_cloudinary(
+            saved_path,
+            folder=f"autograde/submissions/assignment_{id}",
+            resource_type="raw",
+        )
+        if cloud_res:
+            cloud_url = cloud_res.get("secure_url")
+            cloud_pub_id = cloud_res.get("public_id")
+    except Exception as err:
+        logger.warning(
+            "Cloudinary upload failed for teacher submission student %d assignment %d: %s",
+            student_id, id, err
+        )
+
+    # 5. Find or create submission record
+    now_utc = datetime.now(timezone.utc)
+    sub_stmt = (
+        select(Submission)
+        .where(
+            Submission.assignment_id == id,
+            Submission.student_id == student_id,
+        )
+        .options(selectinload(Submission.grade))
+    )
+    existing_sub = (await session.execute(sub_stmt)).scalar_one_or_none()
+
+    if existing_sub:
+        if existing_sub.grade:
+            await session.delete(existing_sub.grade)
+        existing_sub.file_path = str(saved_path.resolve())
+        existing_sub.cloudinary_url = cloud_url or existing_sub.cloudinary_url
+        existing_sub.cloudinary_public_id = cloud_pub_id or existing_sub.cloudinary_public_id
+        existing_sub.submitted_at = now_utc
+        existing_sub.status = SubmissionStatus.pending
+        submission_obj = existing_sub
+    else:
+        submission_obj = Submission(
+            assignment_id=id,
+            student_id=student_id,
+            file_path=str(saved_path.resolve()),
+            cloudinary_url=cloud_url,
+            cloudinary_public_id=cloud_pub_id,
+            submitted_at=now_utc,
+            status=SubmissionStatus.pending,
+        )
+        session.add(submission_obj)
+
+    await session.commit()
+    await session.refresh(submission_obj)
+    logger.info(
+        "Teacher %s (id=%d) uploaded notebook '%s' for student %s (id=%d) on assignment id=%d (status=pending)",
+        current_user.name, current_user.id, clean_filename, student.name, student_id, id
+    )
+
+    return AdminGradeItem(
+        grade_id=None,
+        submission_id=submission_obj.id,
+        student_id=student.id,
+        student_id_str=student.student_id_str,
+        student_name=student.name,
+        student_email=student.email,
+        assignment_id=assignment.id,
+        marks=None,
+        max_marks=assignment.max_marks,
+        reasoning_text=None,
+        flagged=False,
+        flag_reason=None,
+        submission_status=SubmissionStatus.pending.value,
+        submitted_at=submission_obj.submitted_at,
+        graded_at=None,
+        manually_edited=False,
+        edited_by_admin_id=None,
+        edited_at=None,
+    )
+
+
+@app.post(
     "/admin/submissions/{id}/recheck",
     response_model=AdminGradeItem,
     tags=["Admin"],

@@ -104,12 +104,12 @@ export default function AdminDashboard() {
   };
 
   // 4. Handle Save from Edit Grade Modal
-  const handleGradeSaved = (updatedItem) => {
+  const handleGradeSaved = (updatedItem, customMessage) => {
     setGrades((prev) =>
-      prev.map((item) => (item.grade_id === updatedItem.grade_id ? updatedItem : item))
+      prev.map((item) => ((item.student_id === updatedItem.student_id || (item.grade_id && item.grade_id === updatedItem.grade_id)) ? updatedItem : item))
     );
     setEditingGrade(null);
-    setToast({ message: `Successfully updated grade for ${updatedItem.student_name}!`, type: 'success' });
+    setToast({ message: customMessage || `Successfully updated grade for ${updatedItem.student_name}!`, type: 'success' });
   };
 
   // Toggle expandable reasoning text

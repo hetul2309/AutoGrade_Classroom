@@ -738,10 +738,10 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
         <EditGradeModal
           gradeItem={editingGrade}
           onClose={() => setEditingGrade(null)}
-          onSaveSuccess={() => {
+          onSaveSuccess={(updatedItem, customMessage) => {
             setEditingGrade(null);
             loadEvalGrades(selectedAssignmentId);
-            setToast({ message: 'Grade updated successfully!', type: 'success' });
+            setToast({ message: customMessage || 'Grade updated successfully!', type: 'success' });
           }}
         />
       )}

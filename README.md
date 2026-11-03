@@ -30,6 +30,7 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 
 ### 4. Teacher Evaluation & Review Dashboard
 * **Real-Time Grading Table:** Filter students by status (`Graded`, `Pending`, `Flagged`, `No Submission`) and search by name, student ID, or email.
+* **Teacher Assignment Upload (On Behalf of Student):** Teachers can upload or replace a `.ipynb` notebook for any student directly inside the "Edit" modal to accept late or offline submissions without reopening the assignment deadline. Uploading changes the student's status to `Pending` and enables single "Recheck" and batch "Recheck All" grading.
 * **Manual Overrides & Audit Trail:** Teachers can manually adjust marks, edit AI reasoning, or toggle copy flags with timestamps and teacher ID logging.
 * **Live Recheck System:** Single-student re-evaluation or batch **"Recheck All"** using updated rubrics and prompts.
 * **Publish/Unpublish Workflow:** Grades and AI feedback remain completely private until the teacher reviews and publishes them to students.
@@ -200,7 +201,7 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
                          │
                          ▼
 2. Students upload .ipynb notebooks before deadline.
-   (Status: 'pending' — NO automated grading runs yet).
+   (Status: 'pending' — NO automated grading runs yet; teachers can also upload on behalf of late students via Edit modal).
                          │
                          ▼
 3. Instructor opens "Notebook Evaluation & Grading" tab.

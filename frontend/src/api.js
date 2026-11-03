@@ -259,6 +259,16 @@ export async function patchGradeApi(gradeId, patchData) {
   });
 }
 
+export async function uploadStudentSubmissionByTeacherApi(assignmentId, studentId, file) {
+  const formData = new FormData();
+  formData.append('student_id', studentId);
+  formData.append('file', file);
+  return apiRequest(`/admin/assignments/${assignmentId}/submissions/upload`, {
+    method: 'POST',
+    body: formData,
+  });
+}
+
 export async function triggerGradingApi(assignmentId, direct = false) {
   return apiRequest(`/admin/assignments/${assignmentId}/trigger-grading?direct=${direct}`, {
     method: 'POST',
