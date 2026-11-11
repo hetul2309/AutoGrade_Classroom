@@ -13,53 +13,32 @@ Main entry point:
 Performance design
 ------------------
 Each cell's token list and AST-normalized string are computed ONCE and
-cached in a dict keyed by (submission_id, cell_index). For 150 students
-with ~3 cells each, that is 450 pre-computations vs 11,175 × 3 if done
-naively per-pair. A fast Jaccard pre-filter then skips pairs whose token
-overlap cannot possibly exceed the threshold, cutting ~80% of SequenceMatcher
-calls for genuinely different submissions.
+cached in a dict. A fast n-gram Jaccard measure is used per cell pair.
+The expensive full-text SequenceMatcher is only run when a cheap Jaccard
+pre-check says the two notebooks are already alike, so genuinely different
+notebooks never pay the quadratic cost.
 
 Algorithm
 ---------
 Each pair of submissions is scored using TWO complementary methods:
 
-1. **Token similarity** (difflib.SequenceMatcher)
-   - Tokenizes Python source using the `tokenize` module, which
-     strips comments and normalises whitespace automatically.
-   - Computes SequenceMatcher ratio on the token-name sequences.
+1. Token similarity (n-gram Jaccard over tokenize-module tokens)
    - Catches: copy-paste, minor edits, reordering of lines.
 
-2. **AST structural similarity**
-   - Parses each code cell with `ast`, then walks the tree and
-     renames every Name node to a canonical placeholder (v0, v1, …)
-     in the order they first appear.
-   - Compares the normalised source strings with SequenceMatcher.
-   - Catches: renamed-variable plagiarism (e.g. `x` → `data`,
-     `w` → `weight`).
+2. AST structural similarity
+   - Renames every Name node to a canonical placeholder (v0, v1, ...)
+   - Catches: renamed-variable plagiarism.
 
-The FINAL score for a pair of cells is:
-    max(token_score, ast_score)
-
-This means if EITHER method detects strong similarity, the flag fires.
-The pair-level score is the average of matched-cell scores (weighted
-by cell length to avoid tiny identical cells dominating).
-
-Performance
------------
-With n = 150 students → n*(n-1)/2 = 11,175 pairs.
-Each comparison: O(L) where L = total tokens in the notebook.
-Typical wall time: < 3 seconds for 150 students.
+The FINAL score for a pair of cells is max(token_score, ast_score).
 """
 
 from __future__ import annotations
 
 import ast
 import io
-import re
 import tokenize
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import NamedTuple
 
 
 # ── Public data types ─────────────────────────────────────────────────────────
@@ -95,8 +74,8 @@ class CellMatch:
     """A single pair of cells that scored above threshold."""
     cell_index_a: int
     cell_index_b: int
-    token_score: float    # 0.0 – 1.0
-    ast_score: float      # 0.0 – 1.0
+    token_score: float    # 0.0 - 1.0
+    ast_score: float      # 0.0 - 1.0
     combined_score: float # max(token, ast)
 
 
@@ -120,12 +99,7 @@ class SimilarityFlag:
 def _tokenize_code(source: str) -> list[str]:
     """
     Tokenize Python source using the stdlib `tokenize` module.
-    Returns a list of token *name/value* strings, with:
-      - Comments stripped
-      - Encoding/newline tokens stripped
-      - String literals normalised to 'STR'
-      - Number literals normalised to 'NUM'
-    This makes the comparison immune to whitespace and comment differences.
+    Comments stripped, strings -> 'STR', numbers -> 'NUM'.
     """
     tokens: list[str] = []
     try:
@@ -133,20 +107,18 @@ def _tokenize_code(source: str) -> list[str]:
         for tok in tokenize.generate_tokens(reader):
             tt = tok.type
             tv = tok.string
-            # Skip noise tokens
             if tt in (tokenize.COMMENT, tokenize.ENCODING,
                       tokenize.NEWLINE, tokenize.NL,
                       tokenize.INDENT, tokenize.DEDENT,
                       tokenize.ENDMARKER):
                 continue
-            # Normalise literals so content doesn't inflate similarity
             if tt == tokenize.STRING:
                 tokens.append("STR")
             elif tt == tokenize.NUMBER:
                 tokens.append("NUM")
             else:
                 tokens.append(tv)
-    except tokenize.TokenError:
+    except (tokenize.TokenError, IndentationError, SyntaxError):
         # Fallback: simple whitespace split if tokenizer fails
         tokens = source.split()
     return tokens
@@ -154,18 +126,13 @@ def _tokenize_code(source: str) -> list[str]:
 
 def _ast_normalize(source: str) -> str:
     """
-    Parse source code into an AST, rename all variable/function/class
-    Name nodes to canonical placeholders (v0, v1, …) in first-seen order,
-    then unparse back to a string.
-
-    This makes two cells identical if their STRUCTURE matches regardless
-    of what they named their variables.
-
+    Parse source code into an AST, rename all variable/argument names to
+    canonical placeholders (v0, v1, ...) in first-seen order, then unparse.
     Returns the original source on any parse error (graceful fallback).
     """
     try:
         tree = ast.parse(source)
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError):
         return source  # can't normalize, compare as-is
 
     name_map: dict[str, str] = {}
@@ -180,7 +147,6 @@ def _ast_normalize(source: str) -> str:
             return node
 
         def visit_arg(self, node: ast.arg) -> ast.arg:
-            # Function argument names
             if node.arg not in name_map:
                 name_map[node.arg] = f"v{counter[0]}"
                 counter[0] += 1
@@ -196,7 +162,7 @@ def _ast_normalize(source: str) -> str:
 
 
 def _jaccard(set_a: frozenset, set_b: frozenset) -> float:
-    """Fast set-intersection Jaccard similarity — O(min(|A|,|B|))."""
+    """Fast set-intersection Jaccard similarity."""
     if not set_a or not set_b:
         return 0.0
     return len(set_a & set_b) / len(set_a | set_b)
@@ -205,19 +171,17 @@ def _jaccard(set_a: frozenset, set_b: frozenset) -> float:
 def _ngram_shingles(seq: list[str] | str, n: int = 3) -> frozenset:
     """
     Build a frozenset of overlapping n-gram tuples from a sequence.
-    O(L) time and space. Used as the primary similarity measure instead
-    of SequenceMatcher (which is O(L²)).
+    O(L) time and space.
     """
     if isinstance(seq, str):
         seq = seq.split()
     if len(seq) < n:
-        # Too short for n-grams — fall back to unigram set
         return frozenset(seq)
     return frozenset(tuple(seq[i:i + n]) for i in range(len(seq) - n + 1))
 
 
 def _ngram_similarity(shingles_a: frozenset, shingles_b: frozenset) -> float:
-    """Jaccard similarity over n-gram shingles — O(min(|A|,|B|))."""
+    """Jaccard similarity over n-gram shingles."""
     return _jaccard(shingles_a, shingles_b)
 
 
@@ -226,10 +190,7 @@ _cell_cache: dict[str, tuple[list[str], frozenset, str, frozenset]] = {}
 
 
 def _get_cell_features(source: str) -> tuple[list[str], frozenset, str, frozenset]:
-    """
-    Compute and cache per-cell features. Each cell is processed ONCE
-    regardless of how many pairs it participates in.
-    """
+    """Compute and cache per-cell features (each cell processed once)."""
     if source not in _cell_cache:
         tokens = _tokenize_code(source)
         token_shingles = _ngram_shingles(tokens, n=3)
@@ -242,7 +203,6 @@ def _get_cell_features(source: str) -> tuple[list[str], frozenset, str, frozense
 def _cell_similarity(source_a: str, source_b: str) -> CellMatch | None:
     """
     Compute similarity between two code cell sources using n-gram Jaccard.
-    O(L) per call — much faster than SequenceMatcher's O(L²).
     Returns None if either cell is too short to be meaningful.
     """
     if len(source_a.strip()) < 20 or len(source_b.strip()) < 20:
@@ -254,12 +214,8 @@ def _cell_similarity(source_a: str, source_b: str) -> CellMatch | None:
     if not tokens_a or not tokens_b:
         return None
 
-    # 1. Token n-gram similarity (catches copy-paste, minor edits)
     token_score = _ngram_similarity(tok_shingles_a, tok_shingles_b)
-
-    # 2. AST structural similarity (catches renamed-variable plagiarism)
     ast_score = _ngram_similarity(ast_shingles_a, ast_shingles_b)
-
     combined = max(token_score, ast_score)
 
     return CellMatch(
@@ -275,15 +231,19 @@ def _pair_score(
     cells_a: list[tuple[int, str]],
     cells_b: list[tuple[int, str]],
     cell_threshold: float,
+    full_a: str | None = None,
+    full_b: str | None = None,
+    sh_a: frozenset | None = None,
+    sh_b: frozenset | None = None,
 ) -> tuple[float, list[CellMatch]]:
     """
     Compare all code cells from submission A against all code cells from B.
 
-    Strategy: for each cell in A, find the best-matching cell in B.
-    Weight the pair score by the length of each matched cell (longer cells
-    carry more evidential weight).
+    For each cell in A, find the best-matching cell in B, weighted by cell
+    length. The expensive full-text SequenceMatcher only runs when a cheap
+    Jaccard pre-check says the notebooks are already alike.
 
-    Returns (weighted_overall_score, matched_cells_above_threshold).
+    Returns (overall_score, matched_cells_above_threshold).
     """
     if not cells_a or not cells_b:
         return 0.0, []
@@ -316,9 +276,19 @@ def _pair_score(
     total_len_b = sum(len(src.strip()) for _, src in cells_b)
     max_total = max(total_len_a, total_len_b, 1)
 
-    full_a = "\n\n".join(src.strip() for _, src in cells_a if src.strip())
-    full_b = "\n\n".join(src.strip() for _, src in cells_b if src.strip())
-    text_ratio = SequenceMatcher(None, full_a, full_b).ratio()
+    if full_a is None:
+        full_a = "\n\n".join(src.strip() for _, src in cells_a if src.strip())
+    if full_b is None:
+        full_b = "\n\n".join(src.strip() for _, src in cells_b if src.strip())
+    if sh_a is None:
+        sh_a = _ngram_shingles(full_a.split(), n=3)
+    if sh_b is None:
+        sh_b = _ngram_shingles(full_b.split(), n=3)
+
+    # Expensive SequenceMatcher only when a cheap Jaccard check says they are alike
+    text_ratio = 0.0
+    if _jaccard(sh_a, sh_b) >= 0.35:
+        text_ratio = SequenceMatcher(None, full_a, full_b).ratio()
 
     cell_coverage_score = weighted_score / max_total
     overall = max(cell_coverage_score, text_ratio)
@@ -356,17 +326,12 @@ def find_similar_pairs(
 
     Args:
         submissions:     List of SubmissionText objects (one per student).
-        threshold:       Minimum pair-level score to include in results (0–1).
-                         Default 0.75 = 75% overall similarity.
+        threshold:       Minimum pair-level score to include in results (0-1).
         cell_threshold:  Minimum per-cell score to consider a cell "matched".
                          Defaults to max(0.6, threshold - 0.1).
 
     Returns:
         List of SimilarityFlag objects sorted by score descending.
-        Empty list if no pairs exceed the threshold.
-
-    Complexity: O(n² × L) where n = number of submissions, L = avg code length.
-    For n=150, L=500 tokens: ~11,175 pairs, typically < 3 seconds.
     """
     if cell_threshold is None:
         cell_threshold = max(0.6, threshold - 0.1)
@@ -377,6 +342,12 @@ def find_similar_pairs(
     flags: list[SimilarityFlag] = []
     n = len(submissions)
 
+    # Precompute full text and word-trigram shingles ONCE per submission
+    pre: dict[int, tuple[str, frozenset]] = {}
+    for s in submissions:
+        ft = "\n\n".join(src.strip() for _, src in s.code_cells if src.strip())
+        pre[s.submission_id] = (ft, _ngram_shingles(ft.split(), n=3))
+
     for i in range(n):
         for j in range(i + 1, n):
             sub_a = submissions[i]
@@ -386,6 +357,10 @@ def find_similar_pairs(
                 sub_a.code_cells,
                 sub_b.code_cells,
                 cell_threshold,
+                pre[sub_a.submission_id][0],
+                pre[sub_b.submission_id][0],
+                pre[sub_a.submission_id][1],
+                pre[sub_b.submission_id][1],
             )
 
             if overall >= threshold and matched_cells:

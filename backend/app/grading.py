@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -241,6 +242,7 @@ def grade_with_gemini(
         notebook_text=notebook_text,
         max_marks=max_marks,
         similarity_flag=similarity_flag,
+        plagiarism_policy=plagiarism_policy,
     )
 
     logger.info(
@@ -248,7 +250,6 @@ def grade_with_gemini(
         model, similarity_flag is not None, max_marks,
     )
 
-    import time
     models_to_try = [model]
     for alt in [
         "gemini-flash-latest",
@@ -287,6 +288,8 @@ def grade_with_gemini(
                 logger.warning("Gemini model %s free quota exhausted, immediately trying next fallback candidate...", m)
             else:
                 logger.warning("Gemini model %s failed: %s, trying next fallback candidate...", m, exc)
+                # 503 / overload: wait a moment so we don't burn through every model instantly
+                time.sleep(3)
 
     if response is None:
         last_err_str = str(last_err)

@@ -20,6 +20,7 @@ import shutil
 import string
 import secrets
 import zipfile
+logging.basicConfig(level=logging.INFO)
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
@@ -2880,6 +2881,7 @@ async def trigger_grading_pipeline(
     Processes all pending submissions through preprocessing, similarity checking,
     batch LLM evaluation, and database persistence.
     If recheck_all=True, resets all existing submissions to pending to re-evaluate them with latest prompt/rubric.
+    The pipeline always runs as a background task so the HTTP request returns immediately.
     """
     assignment = await session.get(Assignment, id)
     if not assignment:
@@ -2915,6 +2917,18 @@ async def trigger_grading_pipeline(
             processed_count=0,
             flagged_count=0,
         )
+
+    # Always run in the background: a 10+ minute HTTP request is fragile on Render
+    # and keeps a database connection idle (Neon closes it).
+    background_tasks.add_task(
+        run_grading_pipeline, assignment_id=id, direct_execution=direct
+    )
+    return TriggerGradingResponse(
+        message=f"Grading started for {count} submission(s). Refresh in a few minutes to see results.",
+        assignment_id=id,
+        processed_count=count,
+        flagged_count=0,
+    )
 
     # Launch pipeline
     if direct:
