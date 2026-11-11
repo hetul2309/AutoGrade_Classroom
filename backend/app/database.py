@@ -38,8 +38,11 @@ def get_async_db_url(url: str) -> str:
 db_url = get_async_db_url(settings.DATABASE_URL)
 engine = create_async_engine(
     db_url,
-    echo=settings.ENVIRONMENT == "development",  # log SQL in dev
+    echo=settings.ENVIRONMENT == "development",
     pool_pre_ping=True,
+    pool_recycle=240,      # replace connections older than 4 min (Neon drops idle ones)
+    pool_size=5,
+    max_overflow=5,
 )
 
 # Session factory
