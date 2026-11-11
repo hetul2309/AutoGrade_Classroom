@@ -70,6 +70,7 @@ class PipelineState(TypedDict, total=False):
     assignment_title: str
     assignment_description: str
     rubric_text: str
+    plagiarism_policy: str
     max_marks: float
     submissions: List[SubmissionItem]
     batch_id: Optional[str]
@@ -83,6 +84,47 @@ class PipelineState(TypedDict, total=False):
     # Internal runtime clients / sessions (not serialized)
     client: Optional[Any]
     db_session: Optional[AsyncSession]
+
+
+# ── Helper: save one grade immediately (own short-lived DB session) ──────────
+
+async def _save_one_grade(
+    sub_id: int,
+    grade_result: Optional[GradeResult],
+    error: Optional[str] = None,
+) -> None:
+    """
+    Saves a single grade (or error status) right away using a fresh DB session,
+    so progress is not lost if the server restarts or sleeps mid-run.
+    Never raises: failures are logged and persist_results_node will retry later.
+    """
+    try:
+        async with AsyncSessionLocal() as s:
+            db_sub = await s.get(Submission, sub_id)
+            if not db_sub:
+                return
+
+            if grade_result:
+                existing = await s.execute(select(Grade).where(Grade.submission_id == sub_id))
+                row = existing.scalar_one_or_none()
+                if not row:
+                    row = Grade(submission_id=sub_id)
+                    s.add(row)
+                row.marks = grade_result.marks
+                row.max_marks = grade_result.max_marks
+                row.reasoning_text = grade_result.reasoning
+                row.flagged = grade_result.flagged
+                row.flag_reason = grade_result.flag_reason
+                row.graded_at = datetime.now(timezone.utc)
+                db_sub.status = (
+                    SubmissionStatus.flagged if grade_result.flagged else SubmissionStatus.graded
+                )
+            else:
+                db_sub.status = SubmissionStatus.error
+
+            await s.commit()
+    except Exception as exc:
+        logger.warning("Could not save grade immediately for submission %d: %s", sub_id, exc)
 
 
 # ── Node 1: Preprocess Node ──────────────────────────────────────────────────
@@ -132,16 +174,32 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
             len(db_submissions), assignment_id
         )
 
+        # Copy out everything we need before releasing the DB connection
+        assignment_data = {
+            "assignment_title": assignment.title,
+            "assignment_description": assignment.llm_prompt or assignment.description,
+            "rubric_text": assignment.rubric_text,
+            "plagiarism_policy": assignment.plagiarism_policy,
+            "max_marks": assignment.max_marks,
+        }
+        rows = [
+            (sub.id, sub.student_id, sub.file_path, getattr(sub, "cloudinary_url", None))
+            for sub in db_submissions
+        ]
+
+        # Mark all as processing and commit NOW, so no DB connection is held
+        # open during the slow file downloads / notebook processing below.
+        for sub in db_submissions:
+            sub.status = SubmissionStatus.processing
+        await session.commit()
+
         submissions_data: List[SubmissionItem] = []
 
-        for sub in db_submissions:
-            # Update status to processing in DB
-            sub.status = SubmissionStatus.processing
-
+        for sub_id, student_id, file_path, cloud_url in rows:
             item: SubmissionItem = {
-                "submission_id": sub.id,
-                "student_id": sub.student_id,
-                "file_path": sub.file_path,
+                "submission_id": sub_id,
+                "student_id": student_id,
+                "file_path": file_path,
                 "cleaned_text": None,
                 "code_cells": [],
                 "similarity_flag": None,
@@ -150,14 +208,15 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
                 "error": None,
             }
 
-            path = await ensure_local_file(sub.file_path, getattr(sub, "cloudinary_url", None))
+            path = await ensure_local_file(file_path, cloud_url)
             if not path or not path.exists():
-                err_msg = f"Notebook file not found at path: {sub.file_path}"
+                err_msg = f"Notebook file not found at path: {file_path}"
                 logger.warning(err_msg)
                 item["error"] = err_msg
             else:
                 try:
-                    nb_result = process_notebook(path)
+                    # Run in a thread so the server stays responsive
+                    nb_result = await asyncio.to_thread(process_notebook, path)
                     item["cleaned_text"] = nb_result.text
                     item["code_cells"] = [
                         (c.index, c.source)
@@ -171,14 +230,8 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
 
             submissions_data.append(item)
 
-        await session.commit()
-
         return {
-            "assignment_title": assignment.title,
-            "assignment_description": assignment.llm_prompt or assignment.description,
-            "rubric_text": assignment.rubric_text,
-            "plagiarism_policy": assignment.plagiarism_policy,
-            "max_marks": assignment.max_marks,
+            **assignment_data,
             "submissions": submissions_data,
             "errors": errors,
         }
@@ -225,7 +278,8 @@ async def similarity_check_node(state: PipelineState) -> Dict[str, Any]:
         return {"submissions": submissions}
 
     logger.info("Running similarity detection across %d submissions...", len(valid_subs))
-    flags = find_similar_pairs(valid_subs, threshold=0.75)
+    # Run in a thread so the server stays responsive during the heavy comparison
+    flags = await asyncio.to_thread(find_similar_pairs, valid_subs, threshold=0.75)
     logger.info("Similarity check found %d flagged pair(s)", len(flags))
 
     # Look up student details for rich flag explanations
@@ -404,6 +458,8 @@ async def submit_batch_node(state: PipelineState) -> Dict[str, Any]:
                         "grade_result": res,
                     }
                 })
+                # Save immediately so progress survives a restart
+                await _save_one_grade(sid, res)
             except Exception as exc:
                 logger.error("Gemini grading error for submission %d: %s", sid, exc)
                 raw_results.append({
@@ -413,6 +469,7 @@ async def submit_batch_node(state: PipelineState) -> Dict[str, Any]:
                         "error": str(exc),
                     }
                 })
+                await _save_one_grade(sid, None, str(exc))
 
         return {
             "batch_id": "gemini_batch",
