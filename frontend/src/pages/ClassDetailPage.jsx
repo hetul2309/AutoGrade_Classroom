@@ -433,7 +433,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       try {
         const freshGrades = await getAdminAssignmentGradesApi(selectedAssignmentId);
         setEvalGrades(freshGrades);
-      } catch {}
+      } catch { }
       setRecheckingSubId(null);
       if (errMsg.includes('quota') || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('429')) {
         setQuotaError(errMsg);
@@ -471,7 +471,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       try {
         const freshGrades = await getAdminAssignmentGradesApi(selectedAssignmentId);
         setEvalGrades(freshGrades);
-      } catch {}
+      } catch { }
       setRecheckingAll(false);
       if (errMsg.includes('quota') || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('429')) {
         setQuotaError(errMsg);
@@ -502,7 +502,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       setEvalGrades(freshGrades);
       setTriggering(false);
       setToast({
-        message: directMode ? 'Grading completed!' : 'Batch grading queued!',
+        message: directMode ? 'Grading Started!' : 'Batch grading queued!',
         type: 'success',
       });
     } catch (err) {
@@ -510,7 +510,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       try {
         const freshGrades = await getAdminAssignmentGradesApi(selectedAssignmentId);
         setEvalGrades(freshGrades);
-      } catch {}
+      } catch { }
       setTriggering(false);
       if (errMsg.includes('quota') || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('429')) {
         setQuotaError(errMsg);
@@ -1795,7 +1795,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
             </div>
           )}
 
-            {/* Grades Table */}
+          {/* Grades Table */}
           <div className="glass-panel" style={{ borderRadius: '14px', overflow: 'hidden' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
@@ -1957,8 +1957,8 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                 isNoSub
                                   ? 'Cannot recheck: student did not submit a notebook'
                                   : isThisRechecking
-                                  ? 'Currently re-evaluating notebook...'
-                                  : 'Recheck this student submission with latest prompt & rubric'
+                                    ? 'Currently re-evaluating notebook...'
+                                    : 'Recheck this student submission with latest prompt & rubric'
                               }
                             >
                               {isThisRechecking ? (
@@ -2711,8 +2711,8 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                   {confirmActionModal.type === 'delete'
                     ? 'Delete Class?'
                     : confirmActionModal.type === 'leave'
-                    ? 'Leave Class?'
-                    : 'Unenroll from Class?'}
+                      ? 'Leave Class?'
+                      : 'Unenroll from Class?'}
                 </h3>
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>
                   {classData?.name}
@@ -2791,8 +2791,8 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                       {confirmActionModal.type === 'delete'
                         ? 'Delete Class'
                         : confirmActionModal.type === 'leave'
-                        ? 'Leave Class'
-                        : 'Unenroll'}
+                          ? 'Leave Class'
+                          : 'Unenroll'}
                     </span>
                   </>
                 )}
