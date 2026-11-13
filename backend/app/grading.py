@@ -219,7 +219,8 @@ def grade_with_gemini(
     similarity_flag: SimilarityFlag | None = None,
     plagiarism_policy: str | None = None,
     max_marks: float = 100.0,
-    model: str = "gemini-flash-latest",
+    # model: str = "gemini-flash-latest",
+    model: str = "gemini-3.5-flash-lite",
     api_key: str | None = None,
 ) -> GradeResult:
     """
@@ -252,7 +253,7 @@ def grade_with_gemini(
 
     models_to_try = [model]
     for alt in [
-        "gemini-flash-latest",
+        # "gemini-flash-latest",
         "gemini-3.5-flash-lite",
         "gemini-3.7-flash",
         "gemini-3.8-flash",
