@@ -2895,6 +2895,11 @@ async def trigger_grading_pipeline(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
     if recheck_all:
+        sub_ids = select(Submission.id).where(Submission.assignment_id == id)
+        # Erase old marks, AI reasoning and flags for every student of this assignment
+        await session.execute(
+            delete(Grade).where(Grade.submission_id.in_(sub_ids))
+        )
         await session.execute(
             update(Submission)
             .where(Submission.assignment_id == id)
