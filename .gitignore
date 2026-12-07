@@ -52,3 +52,7 @@ backend/uploads/
 .env.*
 *serviceAccountKey*.json
 firebase-adminsdk*.json
+
+# Coverage artifacts
+.coverage
+backend/.coverage

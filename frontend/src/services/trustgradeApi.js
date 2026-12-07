@@ -5,6 +5,18 @@
 
 import { apiRequest } from '../api';
 
+let cachedTrustgradeEnabled = null;
+
 export async function getTrustgradeStatusApi() {
-  return apiRequest('/trustgrade/status').catch(() => ({ enabled: false }));
+  if (cachedTrustgradeEnabled !== null) {
+    return cachedTrustgradeEnabled;
+  }
+  try {
+    const res = await apiRequest('/trustgrade/status');
+    cachedTrustgradeEnabled = Boolean(res?.enabled);
+    return cachedTrustgradeEnabled;
+  } catch {
+    cachedTrustgradeEnabled = false;
+    return false;
+  }
 }

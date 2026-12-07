@@ -38,6 +38,8 @@ class DetectionResult:
     matches: list[str] = field(default_factory=list)
     flag_for_review: bool = False
     explanation: str = ""
+    ml_flagged: bool = False
+    ml_max_score: float = 0.0
 
 
 def scan_notebook_text(text: str) -> DetectionResult:
@@ -54,18 +56,57 @@ def scan_notebook_text(text: str) -> DetectionResult:
             if regex.search(text):
                 found_matches.append(tag)
 
-        if not found_matches:
-            return DetectionResult(is_suspicious=False, threat_level="clean")
+        ml_flagged = False
+        ml_max_score = 0.0
+        try:
+            from app.trustgrade.config import is_trustgrade_enabled
+            if is_trustgrade_enabled():
+                from app.trustgrade.ml_detector import is_injection
+                segments = [seg.strip() for seg in re.split(r"\n\s*\n", text) if len(seg.strip()) >= 15]
+                if not segments and len(text.strip()) >= 15:
+                    segments = [text.strip()]
+                for seg in segments:
+                    flagged, score = is_injection(seg)
+                    if score > ml_max_score:
+                        ml_max_score = score
+                    if flagged:
+                        ml_flagged = True
+        except Exception as exc:
+            logger.warning("TrustGrade ML detector error (failing safe): %s", exc)
 
-        threat = "high" if len(found_matches) >= 2 or any(t in found_matches for t in ["direct_instruction_override", "administrative_flag_tampering", "system_role_simulation"]) else "suspicious"
-        expl = f"TrustGrade detected potential adversarial content: {', '.join(sorted(set(found_matches)))}"
+        if not found_matches and not ml_flagged:
+            return DetectionResult(
+                is_suspicious=False,
+                threat_level="clean",
+                ml_flagged=False,
+                ml_max_score=round(ml_max_score, 4),
+            )
+
+        all_matches = sorted(set(found_matches))
+        if ml_flagged:
+            all_matches.append(f"ml_injection_classifier (score {ml_max_score:.4f})")
+
+        threat = (
+            "high"
+            if len(found_matches) >= 2
+            or any(t in found_matches for t in ["direct_instruction_override", "administrative_flag_tampering", "system_role_simulation"])
+            else "suspicious"
+        )
+        expl_parts = []
+        if found_matches:
+            expl_parts.append(f"TrustGrade detected potential adversarial content: {', '.join(sorted(set(found_matches)))}")
+        if ml_flagged:
+            expl_parts.append(f"ML injection classifier score {ml_max_score:.4f}")
+        expl = "; ".join(expl_parts)
 
         return DetectionResult(
             is_suspicious=True,
             threat_level=threat,
-            matches=sorted(set(found_matches)),
+            matches=all_matches,
             flag_for_review=True,
             explanation=expl,
+            ml_flagged=ml_flagged,
+            ml_max_score=round(ml_max_score, 4),
         )
     except Exception as exc:
         logger.warning("Detector error (failing safe): %s", exc)
