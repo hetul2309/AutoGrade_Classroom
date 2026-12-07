@@ -347,6 +347,7 @@ class TestCheckSingleSubmission:
 # 6. Performance test — 150 students in < 5 seconds
 # ══════════════════════════════════════════════════════════════════════════════
 
+@pytest.mark.benchmark
 def test_performance_150_students():
     """
     Simulate 150 students submitting ~2 code cells each (300 total cells,
