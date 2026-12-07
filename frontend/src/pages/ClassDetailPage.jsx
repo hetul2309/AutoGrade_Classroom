@@ -38,6 +38,8 @@ import EditGradeModal from '../components/EditGradeModal';
 import SimilarityFlagModal from '../components/SimilarityFlagModal';
 import Toast from '../components/Toast';
 import LoadingSpinner from '../components/LoadingSpinner';
+import { TrustBadge, ReasoningView, FlagDetailPanel } from '../components/trustgrade';
+import { getTrustgradeStatusApi } from '../services/trustgradeApi';
 
 import lavenderLoadingSvg from '../assets/lavender_loading.svg';
 import pinkLoadingSvg from '../assets/pink_loading.svg';
@@ -121,6 +123,11 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
   const [editingAssignment, setEditingAssignment] = useState(null);
   const [editingGrade, setEditingGrade] = useState(null);
   const [inspectingFlag, setInspectingFlag] = useState(null);
+  const [inspectingTrustGradeSub, setInspectingTrustGradeSub] = useState(null);
+  const [trustgradeEnabled, setTrustgradeEnabled] = useState(false);
+  useEffect(() => {
+    getTrustgradeStatusApi().then(setTrustgradeEnabled);
+  }, []);
   const [expandedRubric, setExpandedRubric] = useState({});
   const [expandedReasoning, setExpandedReasoning] = useState({});
   const [copiedCode, setCopiedCode] = useState(false);
@@ -1904,7 +1911,15 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                         </td>
 
                         <td style={{ padding: '14px 18px', maxWidth: '380px' }}>
-                          {item.reasoning_text ? (
+                          {trustgradeEnabled ? (
+                            <ReasoningView
+                              reasoning={item.reasoning_text}
+                              flagged={item.flagged}
+                              flagReason={item.flag_reason}
+                              isNoSub={isNoSub}
+                              onInspectSecurity={() => setInspectingTrustGradeSub(item)}
+                            />
+                          ) : item.reasoning_text ? (
                             <div>
                               {/* Copy case alert badge if flagged */}
                               {item.flagged && (
@@ -2800,6 +2815,16 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
             </div>
           </div>
         </div>
+      )}
+
+      {/* TrustGrade Security & Assessment Inspector Modal */}
+      {trustgradeEnabled && inspectingTrustGradeSub && (
+        <FlagDetailPanel
+          submission={inspectingTrustGradeSub}
+          assignment={currentAssignment}
+          onClose={() => setInspectingTrustGradeSub(null)}
+          theme={theme}
+        />
       )}
     </div>
   );

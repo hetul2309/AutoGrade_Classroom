@@ -157,6 +157,13 @@ async def health_check():
     return {"status": "healthy", "environment": settings.ENVIRONMENT}
 
 
+@app.get("/trustgrade/status", tags=["TrustGrade"])
+async def get_trustgrade_status(current_user: Student = Depends(get_current_user)):
+    """Returns whether the TrustGrade security and explainability layer is enabled."""
+    from app.trustgrade.config import is_trustgrade_enabled
+    return {"enabled": is_trustgrade_enabled()}
+
+
 # ── Authentication Helpers ────────────────────────────────────────────────────
 
 def is_admin_email(email: Optional[str]) -> bool:
