@@ -3,10 +3,15 @@ import { X, PlusCircle, Sparkles, FileUp, FileText, CheckCircle, ShieldAlert, Cp
 import { createClassAssignmentApi } from '../api';
 
 export default function CreateClassAssignmentModal({ classId, onClose, onCreated }) {
+  const toLocalInputString = (date) => {
+    const offsetMs = date.getTimezoneOffset() * 60000;
+    return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
+  };
+
   const getDefaultDeadline = () => {
     const d = new Date();
     d.setDate(d.getDate() + 7);
-    return d.toISOString().slice(0, 16);
+    return toLocalInputString(d);
   };
 
   const [title, setTitle] = useState('');
@@ -44,6 +49,10 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (new Date(deadline) < new Date()) {
+      setError('Deadline cannot be in the past');
+      return;
+    }
     setSaving(true);
     setError(null);
 
@@ -206,6 +215,7 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
               <input
                 type="datetime-local"
                 className="form-input"
+                min={toLocalInputString(new Date())}
                 value={deadline}
                 onChange={(e) => setDeadline(e.target.value)}
                 required

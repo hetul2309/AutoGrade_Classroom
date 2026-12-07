@@ -3,36 +3,41 @@ import { X, Edit3, Calendar, FileUp, FileText, CheckCircle, Cpu, Sparkles, Trash
 import { updateAssignmentApi } from '../api';
 
 export default function EditAssignmentModal({ assignment, onClose, onUpdated, onDelete }) {
+  const toLocalInputString = (date) => {
+    const offsetMs = date.getTimezoneOffset() * 60000;
+    return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
+  };
+
   // Format existing deadline ISO string to YYYY-MM-DDTHH:mm for datetime-local input
   const formatForInput = (isoStr) => {
     if (!isoStr) return '';
     try {
-      const d = new Date(isoStr);
-      const offsetMs = d.getTimezoneOffset() * 60000;
-      const local = new Date(d.getTime() - offsetMs);
-      return local.toISOString().slice(0, 16);
+      return toLocalInputString(new Date(isoStr));
     } catch {
       return '';
     }
   };
 
+  const originalDeadline = formatForInput(assignment.deadline);
   const [title, setTitle] = useState(assignment.title || '');
   const [description, setDescription] = useState(assignment.description || '');
   const [rubricText, setRubricText] = useState(assignment.rubric_text || '');
   const [maxMarks, setMaxMarks] = useState(assignment.max_marks || 100);
-  const [deadline, setDeadline] = useState(formatForInput(assignment.deadline));
+  const [deadline, setDeadline] = useState(originalDeadline);
   const [attachment, setAttachment] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
+  const isDeadlineChanged = deadline !== originalDeadline;
+
   // Extend deadline quick helpers
   const addDaysToDeadline = (days) => {
     try {
+      const now = new Date();
       const current = deadline ? new Date(deadline) : new Date();
       current.setDate(current.getDate() + days);
-      const offsetMs = current.getTimezoneOffset() * 60000;
-      const local = new Date(current.getTime() - offsetMs);
-      setDeadline(local.toISOString().slice(0, 16));
+      const clamped = current < now ? now : current;
+      setDeadline(toLocalInputString(clamped));
     } catch (e) {
       console.error(e);
     }
@@ -40,6 +45,10 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isDeadlineChanged && deadline && new Date(deadline) < new Date()) {
+      setError('Deadline cannot be in the past');
+      return;
+    }
     setSaving(true);
     setError(null);
 
@@ -49,7 +58,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
       formData.append('description', description);
       formData.append('rubric_text', rubricText);
       formData.append('max_marks', maxMarks);
-      if (deadline) {
+      if (deadline && isDeadlineChanged) {
         formData.append('deadline', new Date(deadline).toISOString());
       }
       if (attachment) {
@@ -188,6 +197,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
                   <input
                     type="datetime-local"
                     required
+                    min={isDeadlineChanged ? toLocalInputString(new Date()) : undefined}
                     value={deadline}
                     onChange={(e) => setDeadline(e.target.value)}
                     className="form-input"

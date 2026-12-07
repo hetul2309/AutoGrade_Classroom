@@ -1043,6 +1043,13 @@ async def create_class_assignment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid deadline format. Please provide a valid ISO 8601 string.",
         )
+    if deadline_dt.tzinfo is None:
+        deadline_dt = deadline_dt.replace(tzinfo=timezone.utc)
+    if deadline_dt < datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Deadline cannot be in the past.",
+        )
 
     assignment = Assignment(
         class_id=id,
@@ -1151,12 +1158,23 @@ async def update_assignment(
                 pass
         if deadline is not None and str(deadline).strip():
             try:
-                assignment.deadline = datetime.fromisoformat(str(deadline).replace("Z", "+00:00"))
+                new_deadline = datetime.fromisoformat(str(deadline).replace("Z", "+00:00"))
             except Exception:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Invalid deadline format. Please provide a valid ISO 8601 string.",
                 )
+            if new_deadline.tzinfo is None:
+                new_deadline = new_deadline.replace(tzinfo=timezone.utc)
+            existing_deadline = assignment.deadline
+            if existing_deadline and existing_deadline.tzinfo is None:
+                existing_deadline = existing_deadline.replace(tzinfo=timezone.utc)
+            if existing_deadline != new_deadline and new_deadline < datetime.now(timezone.utc):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Deadline cannot be in the past.",
+                )
+            assignment.deadline = new_deadline
         if attachment and hasattr(attachment, "filename") and attachment.filename:
             handout_dir = Path("uploads/handouts") / f"assignment_{assignment.id}"
             handout_dir.mkdir(parents=True, exist_ok=True)
@@ -1203,12 +1221,23 @@ async def update_assignment(
                 pass
         if "deadline" in body and body["deadline"]:
             try:
-                assignment.deadline = datetime.fromisoformat(str(body["deadline"]).replace("Z", "+00:00"))
+                new_deadline = datetime.fromisoformat(str(body["deadline"]).replace("Z", "+00:00"))
             except Exception:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Invalid deadline format. Please provide a valid ISO 8601 string.",
                 )
+            if new_deadline.tzinfo is None:
+                new_deadline = new_deadline.replace(tzinfo=timezone.utc)
+            existing_deadline = assignment.deadline
+            if existing_deadline and existing_deadline.tzinfo is None:
+                existing_deadline = existing_deadline.replace(tzinfo=timezone.utc)
+            if existing_deadline != new_deadline and new_deadline < datetime.now(timezone.utc):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Deadline cannot be in the past.",
+                )
+            assignment.deadline = new_deadline
 
     await session.commit()
     await session.refresh(assignment)

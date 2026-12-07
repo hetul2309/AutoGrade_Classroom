@@ -989,8 +989,16 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
               {assignments.map((ass) => {
                 const myGrade = studentGrades.find((g) => g.assignment_id === ass.id);
-                const isUploaded = Boolean(myGrade);
-                const isGraded = Boolean(ass.results_published && myGrade?.marks !== null && myGrade?.marks !== undefined);
+                const isUploaded = Boolean(myGrade && myGrade.submission_id);
+                const isFlagged = isUploaded && myGrade?.status === 'flagged';
+                const isGraded = Boolean(
+                  isUploaded &&
+                  ass.results_published &&
+                  myGrade?.status !== 'pending' &&
+                  myGrade?.status !== 'processing' &&
+                  myGrade?.marks !== null &&
+                  myGrade?.marks !== undefined
+                );
 
                 return (
                   <div key={ass.id} className="glass-panel" style={{ padding: '24px', borderRadius: '14px', borderLeft: '4px solid var(--primary)' }}>
@@ -1014,11 +1022,35 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                       {!isTeacher && (
                         <div>
                           {isGraded ? (
-                            <span className="badge badge-graded" style={{ padding: '6px 14px', fontSize: '0.85rem' }}>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                borderRadius: '999px',
+                                fontWeight: '600',
+                                padding: '6px 14px',
+                                fontSize: '0.85rem',
+                                color: isFlagged ? '#ef4444' : '#10b981',
+                                background: isFlagged ? 'rgba(239,68,68,0.12)' : 'rgba(16,185,129,0.12)',
+                                border: isFlagged ? '1px solid rgba(239,68,68,0.12)' : '1px solid rgba(16,185,129,0.12)',
+                              }}
+                            >
                               Score: {myGrade.marks} / {myGrade.max_marks}
                             </span>
                           ) : isUploaded ? (
-                            <span className="badge badge-pending" style={{ padding: '6px 14px', fontSize: '0.85rem' }}>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                borderRadius: '999px',
+                                fontWeight: '600',
+                                padding: '6px 14px',
+                                fontSize: '0.85rem',
+                                color: '#eab308',
+                                background: 'rgba(234,179,8,0.12)',
+                                border: '1px solid rgba(234,179,8,0.12)',
+                              }}
+                            >
                               Turned In ({myGrade.status})
                             </span>
                           ) : (
@@ -1181,7 +1213,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                               </div>
                               {isUploaded ? (
                                 <span className="badge badge-graded" style={{ fontSize: '0.74rem' }}>
-                                  ✓ File Turned In
+                                  Turned In
                                 </span>
                               ) : (
                                 <span className="badge badge-error" style={{ fontSize: '0.74rem' }}>
@@ -1197,11 +1229,13 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                     <FileText size={20} color="var(--primary)" />
                                     <div>
                                       <div style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--text-main)' }}>
-                                        {myGrade.file_name || 'demolab.ipynb'}
+                                        You turned in: {myGrade.file_name}
                                       </div>
-                                      <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
-                                        Turned in: {new Date(myGrade.submitted_at).toLocaleString()}
-                                      </div>
+                                      {myGrade.submitted_at && (
+                                        <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
+                                          Turned in: {new Date(myGrade.submitted_at).toLocaleString()}
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
                                 </div>
@@ -1218,7 +1252,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                         style={{ cursor: 'pointer', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px' }}
                                       >
                                         <RotateCw size={14} />
-                                        <span>{isSelectedForThis ? 'Choose Different File' : 'Choose Replacement .ipynb'}</span>
+                                        <span>{isSelectedForThis ? 'Choose Different File' : 'Replace File'}</span>
                                         <input
                                           type="file"
                                           accept=".ipynb"
@@ -1303,26 +1337,74 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                           </div>
 
                           {/* ── CARD 2: EVALUATION / RESULT STATUS (KEPT SEPARATE) ── */}
+                          {(() => {
+                            const resultColor = !isUploaded
+                              ? 'var(--primary)'
+                              : !isGraded
+                              ? '#eab308'
+                              : isFlagged
+                              ? '#ef4444'
+                              : '#10b981';
+                            const resultBg = !isUploaded
+                              ? 'var(--bg-surface)'
+                              : !isGraded
+                              ? 'rgba(234,179,8,0.12)'
+                              : isFlagged
+                              ? 'rgba(239,68,68,0.12)'
+                              : 'rgba(16,185,129,0.12)';
+                            const resultBorder = !isUploaded
+                              ? 'var(--border-subtle)'
+                              : !isGraded
+                              ? 'rgba(234,179,8,0.12)'
+                              : isFlagged
+                              ? 'rgba(239,68,68,0.12)'
+                              : 'rgba(16,185,129,0.12)';
+
+                            return (
                           <div style={{
                             padding: '16px 20px',
-                            background: isGraded ? 'rgba(34, 197, 94, 0.05)' : 'var(--bg-surface)',
+                            background: resultBg,
                             borderRadius: '12px',
-                            border: isGraded ? '1px solid rgba(34, 197, 94, 0.25)' : '1px solid var(--border-subtle)',
+                            border: `1px solid ${resultBorder}`,
                             boxShadow: 'var(--shadow-card)'
                           }}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <Sparkles size={16} color={isGraded ? '#4ade80' : 'var(--primary)'} />
-                                <span style={{ fontSize: '0.88rem', fontWeight: '700', color: isGraded ? '#4ade80' : 'var(--primary)' }}>
+                                <Sparkles size={16} color={resultColor} />
+                                <span style={{ fontSize: '0.88rem', fontWeight: '700', color: resultColor }}>
                                   2. Evaluation & Grade Result
                                 </span>
                               </div>
                               {isGraded ? (
-                                <span className="badge badge-graded" style={{ fontSize: '0.85rem', padding: '4px 12px', fontWeight: '700' }}>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    borderRadius: '999px',
+                                    fontSize: '0.85rem',
+                                    padding: '4px 12px',
+                                    fontWeight: '700',
+                                    color: resultColor,
+                                    background: resultBg,
+                                    border: `1px solid ${resultBorder}`,
+                                  }}
+                                >
                                   Score: {myGrade.marks} / {myGrade.max_marks}
                                 </span>
                               ) : isUploaded ? (
-                                <span className="badge badge-pending" style={{ fontSize: '0.78rem' }}>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    borderRadius: '999px',
+                                    fontWeight: '600',
+                                    padding: '4px 10px',
+                                    fontSize: '0.78rem',
+                                    color: '#eab308',
+                                    background: 'rgba(234,179,8,0.12)',
+                                    border: '1px solid rgba(234,179,8,0.12)',
+                                  }}
+                                >
                                   ⏳ Result Pending
                                 </span>
                               ) : (
@@ -1337,8 +1419,8 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                 Turn in your Jupyter notebook above to receive an AI evaluation and score breakdown.
                               </div>
                             ) : !isGraded ? (
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', background: 'rgba(255, 106, 0, 0.08)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
-                                <Clock size={16} color="var(--primary)" />
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', background: 'rgba(234,179,8,0.12)', borderRadius: '8px', border: '1px solid rgba(234,179,8,0.12)' }}>
+                                <Clock size={16} color="#eab308" />
                                 <div style={{ fontSize: '0.84rem', color: 'var(--text-main)' }}>
                                   <strong>Result Pending:</strong> Your notebook has been submitted successfully and is queued for AI grading by your instructor.
                                 </div>
@@ -1348,7 +1430,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                               <div>
                                 {myGrade.reasoning_text && (
                                   <div style={{ padding: '14px 16px', background: 'var(--input-bg)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
-                                    <div style={{ fontSize: '0.76rem', color: 'var(--primary)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px', fontWeight: '700' }}>
+                                    <div style={{ fontSize: '0.76rem', color: resultColor, textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px', fontWeight: '700' }}>
                                       AI Feedback Breakdown:
                                     </div>
                                     <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-main)', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>
@@ -1359,6 +1441,8 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                               </div>
                             )}
                           </div>
+                            );
+                          })()}
                         </div>
                       );
                     })()}
