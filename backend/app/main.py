@@ -1004,7 +1004,7 @@ async def list_class_assignments(
     stmt = (
         select(Assignment)
         .where(Assignment.class_id == id)
-        .order_by(Assignment.deadline.asc())
+        .order_by(Assignment.created_at.desc())
     )
     res = await session.execute(stmt)
     is_instructor_or_admin = await is_user_teacher_or_admin(id, current_user, session)
@@ -2008,7 +2008,7 @@ async def list_assignments(
     current_user: Student = Depends(get_current_user),
 ):
     """Lists all available assignments."""
-    stmt = select(Assignment).order_by(Assignment.deadline.asc())
+    stmt = select(Assignment).order_by(Assignment.created_at.desc())
     res = await session.execute(stmt)
     return [format_assignment_response(a) for a in res.scalars().all()]
 
