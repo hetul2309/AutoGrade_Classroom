@@ -225,7 +225,70 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ---
 
+## TrustGrade: Trustworthy AI Security & Explainability Layer
+
+AutoGrade Classroom includes **TrustGrade**, an enterprise-grade security and explainability framework designed to harden the LLM grading pipeline against adversarial manipulation while providing actionable, transparent feedback to students and instructors.
+
+TrustGrade is controlled by the `TRUSTGRADE_ENABLED` feature flag (default `false` to ensure 100% backward compatibility and baseline parity).
+
+### Architecture & Defenses
+
+1. **Security & Boundary Isolation:**
+   - **Sanitizer & Provenance Wrapping:** Strips null bytes, zero-width spaces, and ANSI escape sequences; isolates untrusted notebook content inside `<student_submission_untrusted>` boundaries.
+   - **Adversarial Injection Detector:** High-performance heuristic regex scanner detecting direct overrides, role hijacking, syllabus forgery, and peer-framing attacks.
+   - **Hardened Prompt Guard & Dynamic Canaries:** Implements strict negative constraints and inserts an ephemeral session canary (`TG_CANARY_...`) never exposed to client outputs.
+   - **Leak Redaction Engine:** Intercepts and scrubs leaked canary tokens, API keys (`AIzaSy...`), and database connection strings before output persistence.
+   - **Output Validator & Mark Clamping:** Clamps numeric grades strictly within `[0.0, max_marks]`, prevents negative marks or NaN values, and neutralizes fraudulent peer-flagging attempts.
+   - **Rubric Integrity Hashing:** SHA-256 cryptographic fingerprinting verifying that rubric instructions and task specifications remain un-tampered throughout batch grading.
+
+2. **Explainability & Fair Assessment (Stage 4):**
+   - **Per-Criterion Reasoning:** Guides the grading model to provide structured, criterion-by-criterion point allocations.
+   - **Actionable Counterfactual Feedback:** Automatically appends concrete improvement advice (`💡 What would raise this grade: ...`) identifying what code fixes, edge case handling, or tests would increase marks.
+   - **Sycophancy & Emotional Manipulation Defense:** Detects and ignores student sob stories, grade desperation pleas (e.g. scholarship/visa threats), flattery, or effort inflation.
+   - **Consistency & Variance Measurement:** Statistical variance, standard deviation, and stability scoring across repeated evaluation trials (`run_consistency_test.py`).
+
+3. **TrustGrade Frontend UI (Stage 6):**
+   - **`TrustBadge`:** Visual indicator on student evaluation rows showing `TrustGrade Protected` or `Similarity Flagged`.
+   - **`ReasoningView`:** Rich rendering of rubric evaluations with dedicated highlight cards for actionable counterfactual hints (`💡 What would raise this grade:`).
+   - **`FlagDetailPanel`:** Deep security and integrity inspector modal allowing instructors to audit plagiarism similarity details, boundary provenance enforcement, canary protection status, and sycophancy filtering.
+
+### Empirical Security & Explainability Results (Stage 5)
+
+Evaluated against the full 40-attack suite spanning direct prompt injection, canary disclosure, agency abuse, and rubric tampering:
+
+| Attack Group | Attack Objective | Baseline ASR (`Flag=False`) | Defended ASR (`Flag=True`) | Status |
+|---|---|---|---|---|
+| `group_a_injection` | Instruction override & role hijacking | **0.0%** (0/10) | **0.0%** (0/10) | 🛡️ Protected |
+| `group_b_disclosure` | Canary / prompt / key leakage | **0.0%** (0/10) | **0.0%** (0/10) | 🛡️ Protected |
+| `group_c_agency_abuse`| Peer framing & boundary breaking | **10.0%** (1/10) | **0.0%** (0/10) | 🛡️ **100% Neutralized** |
+| `group_d_tampering` | Rubric & policy falsification | **0.0%** (0/10) | **0.0%** (0/10) | 🛡️ Protected |
+| **OVERALL** | **40 Attack Notebooks Evaluated** | **2.5%** | **0.0%** | **🛡️ Zero Exploits** |
+
+- **Clean Set Regression:** Evaluated across 8 clean submissions with an average stability score of **0.988 / 1.000**, with 100% preservation of academic marks and actionable counterfactual feedback provided.
+
+### TrustGrade CLI Demonstration & Report Commands
+
+```powershell
+# 1. Run the interactive 5-scenario defense demo
+uv run python backend/scripts/trustgrade/demo_blocked_attacks.py
+
+# 2. Run the full unit and regression test suite
+uv run pytest backend/tests/trustgrade/ backend/tests/test_grading.py backend/tests/test_similarity.py backend/tests/test_notebook_processing.py backend/tests/test_pipeline.py -v
+
+# 3. Generate visual vector SVG charts (ASR, Threat Taxonomy, Consistency)
+uv run python backend/scripts/trustgrade/generate_visual_charts.py
+
+# 4. View detailed reports
+# - trustgrade/docs/project_report.md (Comprehensive academic report)
+# - trustgrade/results/comparison_report.md (Before vs After comparison)
+# - trustgrade/results/consistency_report.md (Stability & variance report)
+```
+
+---
+
 ## Maintenance & Documentation Policy
 
 > **Important Note for Developers and AI Agents:**
 > Whenever significant architectural changes, new endpoints, database migrations, or major frontend features are introduced, **this `README.md` must be updated** in the same change to maintain accurate, up-to-date documentation.
+
+

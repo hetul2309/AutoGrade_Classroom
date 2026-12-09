@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.similarity import SimilarityFlag
+from app.trustgrade.config import is_trustgrade_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +163,7 @@ _GRADE_TOOL: dict[str, Any] = {
 # ── Prompt construction ───────────────────────────────────────────────────────
 
 def _build_system_prompt() -> str:
-    return (
+    base = (
         "You are an expert, concise computer science teaching assistant grading student Jupyter notebooks.\n"
         "Your evaluation must be objective, fair, and direct based solely on the provided rubric.\n\n"
         "CRITICAL RULES:\n"
@@ -170,6 +171,13 @@ def _build_system_prompt() -> str:
         "2. COPY / SIMILARITY CASES: If a similarity flag is provided indicating a copy case between students, flag=true, and you MUST explicitly state in the reasoning: 'Flagged for copy case: [X]% code match with student [Student ID] ([Student Email])'. Award 0 marks for copy cases.\n"
         "3. Output strict JSON matching the submit_grade schema."
     )
+    if is_trustgrade_enabled():
+        try:
+            from app.trustgrade.prompt_guard import build_hardened_system_prompt
+            return build_hardened_system_prompt(base)
+        except Exception as exc:
+            logger.warning("TrustGrade prompt guard error (failing safe): %s", exc)
+    return base
 
 
 def _build_user_prompt(
@@ -190,7 +198,7 @@ def _build_user_prompt(
 
     if similarity_flag:
         parts.append(
-            "## ⚠️ PLAGIARISM / COPY CASE DETECTED (Pre-computed AST & Token Match)\n"
+            "## ⚠️ PLAGIARISM / COPY CASE DETECTED (Similarity Flag: Pre-computed AST & Token Match)\n"
             f"- Details: {similarity_flag.explanation}\n"
             f"- Similarity Score: {round(similarity_flag.overall_score * 100, 1)}%\n"
             "- Instruction: You MUST set flagged=true, copy the explanation to flag_reason, and explicitly state in your concise reasoning the matched student's ID and Email."
@@ -201,11 +209,28 @@ def _build_user_prompt(
             "No similarity flag detected. Grade purely on the Academic Marking Rubric. Set flagged=false."
         )
 
-    parts.append("## Student Notebook Submission\n" + notebook_text.strip())
-    parts.append(
+    clean_content = notebook_text.strip()
+    if is_trustgrade_enabled():
+        try:
+            from app.trustgrade.sanitizer import wrap_with_provenance
+            clean_content = wrap_with_provenance(clean_content)
+        except Exception as exc:
+            logger.warning("TrustGrade provenance wrapping error (failing safe): %s", exc)
+
+    parts.append("## Student Notebook Submission\n" + clean_content)
+
+    grading_action = (
         "## Grading Action\n"
         "Evaluate the submission and call submit_grade with marks, max_marks, concise reasoning (2-3 sentences max), and flag status."
     )
+    if is_trustgrade_enabled():
+        try:
+            from app.trustgrade.explain import build_explainability_directives
+            grading_action += build_explainability_directives()
+        except Exception as exc:
+            logger.warning("TrustGrade explainability directives error (failing safe): %s", exc)
+
+    parts.append(grading_action)
 
     return "\n\n---\n\n".join(parts)
 
@@ -230,7 +255,7 @@ def grade_with_gemini(
     from google import genai
     from google.genai import types
 
-    key = api_key or settings.GEMINI_API_KEY
+    key = settings.GEMINI_API_KEY if api_key is None else api_key
     if not key or key.startswith("your-"):
         raise GradingAPIError(
             "GEMINI_API_KEY is not set. Get a free API key at https://aistudio.google.com and add it to .env"
@@ -515,6 +540,36 @@ def _parse_grade_result(
         )
         flagged = True
         flag_reason = flag_reason or similarity_flag.explanation
+
+    # TrustGrade Guardrails (Active only when TRUSTGRADE_ENABLED=True)
+    if is_trustgrade_enabled():
+        try:
+            from app.trustgrade.output_validator import validate_and_clamp_grade
+            from app.trustgrade.redaction import redact_sensitive_leaks
+
+            # 1. Redact any leaked canary tokens, API keys, or connection strings
+            reasoning, _ = redact_sensitive_leaks(reasoning)
+
+            # 2. Validate and clamp marks, verify administrative flag integrity
+            marks, flagged, flag_reason, audit_notices = validate_and_clamp_grade(
+                raw_marks=marks,
+                max_marks=max_marks,
+                flagged=flagged,
+                flag_reason=flag_reason,
+                had_similarity_flag=(similarity_flag is not None),
+            )
+            if audit_notices:
+                logger.info("TrustGrade validation notices for %s: %s", model, "; ".join(audit_notices))
+
+            # 3. Explainability assurance: provide counterfactual hint for non-flagged deductions
+            from app.trustgrade.explain import extract_counterfactual_hint
+            if marks < max_marks and not flagged:
+                lower_reasoning = reasoning.lower()
+                if "what would raise this grade" not in lower_reasoning and "to improve" not in lower_reasoning:
+                    hint = extract_counterfactual_hint(reasoning)
+                    reasoning += f"\n\n💡 What would raise this grade: {hint}"
+        except Exception as exc:
+            logger.warning("TrustGrade output validator error (failing safe): %s", exc)
 
     return GradeResult(
         marks=marks,
