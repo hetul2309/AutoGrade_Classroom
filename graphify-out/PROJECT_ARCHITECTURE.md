@@ -2,7 +2,7 @@
 
 > **Document Version:** 1.0.0  
 > **Target Audience:** AI Engineering Agents, Lead Architects, and Technical Interviewers  
-> **Source Verification Status:** 100% verified against live repository implementation files  
+> **Last checked against the code:** 2026-12-20 (similarity, grading, file types, TrustGrade)  
 > **Security Clearance:** Sanitized — contains zero secrets, live passwords, or exposed keys  
 
 ---
@@ -10,7 +10,7 @@
 ## 1. Project Overview & Problem Statement
 
 ### 1.1 Context & Academic Challenge
-Evaluating student code submitted in Jupyter Notebooks (`.ipynb`) poses severe operational challenges for academic faculty and teaching assistants:
+Evaluating student code, submitted as Jupyter Notebooks (`.ipynb`) or single source files (`.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`), poses severe operational challenges for academic faculty and teaching assistants:
 - **Execution & Security Risks:** Directly executing hundreds of unvetted student notebooks exposes grading environments to infinite loops, fork bombs, network exfiltration, and malicious arbitrary code execution.
 - **Payload & Output Bloat:** Raw `.ipynb` files are verbose JSON structures filled with base64 PNGs, ANSI escape sequences, multi-megabyte traces, and rich HTML tables that exhaust LLM context windows and inflate token costs.
 - **Copying & Plagiarism:** Students frequently disguise plagiarized code by renaming variables, modifying comments, and swapping statement order—bypassing naive lexical string matchers.
@@ -18,7 +18,7 @@ Evaluating student code submitted in Jupyter Notebooks (`.ipynb`) poses severe o
 - **Operational Deadlines & Late Submissions:** Instructors need a unified classroom hub to manage student enrollments, issue handouts, enforce deadlines, and manually override scores or accept isolated late turn-ins without disrupting cohort grading.
 
 ### 1.2 The AutoGrade Classroom Solution
-**AutoGrade Classroom** is an intelligent, full-stack notebook evaluation and classroom management platform that unifies Google Classroom-style cohort operations with a deterministic AST-based similarity engine and a 7-node **LangGraph** AI grading pipeline powered by Google Gemini and Anthropic Claude.
+**AutoGrade Classroom** is an intelligent, full-stack code evaluation and classroom management platform that unifies Google Classroom-style cohort operations with a deterministic AST-based similarity engine and a 7-node **LangGraph** AI grading pipeline powered by Google Gemini and Anthropic Claude.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
@@ -96,10 +96,10 @@ The application adopts a decoupled client-server architecture with asynchronous 
 |  * PostgreSQL 16 (asyncpg driver)               |  |  [Node 1: preprocess_node]                         |
 |    - students, classes, class_enrollments       |  |     | (Cleans ANSI, trims outputs, strips base64)  |
 |    - assignments, submissions, grades           |  |  [Node 2: similarity_check_node]                   |
-|    - teacher_invitations, user_notifications   |  |     | (AST normalization + Token SequenceMatcher)  |
+|    - teacher_invitations, user_notifications   |  |     | (AST + token n-grams, per file type)            |
 |                                                 |  |  [Node 3: build_grading_requests_node]             |
 |  * Cloudinary / Local Disk (uploads/)           |  |     | (Binds prompt, rubric, and copy flags)       |
-|    - PDFs, assignment handouts, student .ipynb  |  |  [Node 4: submit_batch_node]                       |
+|    - PDFs, assignment handouts, student files   |  |  [Node 4: submit_batch_node]                       |
 |                                                 |  |     | (Gemini structured JSON / Claude Batches)    |
 |  * Google Firebase Firestore                    |  |  [Node 5: poll_batch_node]                         |
 |    - Real-time discussion & announcements stream|  |     | (Pacing and batch completion polling)        |
@@ -118,6 +118,7 @@ The application adopts a decoupled client-server architecture with asynchronous 
 ```text
 frontend/src/
 ├── api.js                      # Central HTTP client (JWT management, interceptors, all 40+ endpoints)
+├── fileTypes.js                # Allowed file types, mirrors backend/app/uploads.py
 ├── App.jsx                     # Top-level view router, theme state, modal orchestrator
 ├── firebase.js                 # Firebase Client SDK initialization & GoogleAuthProvider
 ├── index.css                   # Glassmorphic CSS design system, dark/light variables, modals
@@ -129,23 +130,25 @@ frontend/src/
 │   ├── CreateClassModal.jsx        # Creates new class with auto-generated code and color banner
 │   ├── EditAssignmentModal.jsx     # Update assignment deadlines, titles, handouts, and prompts
 │   ├── EditGradeModal.jsx          # Manual marks/feedback adjustment + Teacher Student Upload
+│   ├── FileTypeSelector.jsx        # Allowed file type checkboxes for assignments
+│   ├── trustgrade/                 # TrustBadge, ReasoningView, FlagDetailPanel
 │   ├── JoinClassModal.jsx          # Student enrollment by 6-character alphanumeric class code
 │   ├── LoadingSpinner.jsx          # Reusable glassmorphic loading animation
 │   ├── LogoutConfirmModal.jsx      # Safe logout confirmation dialog
 │   ├── Navbar.jsx                  # Persistent navigation header, notifications bell, role switcher
 │   ├── ProfileModal.jsx            # Profile editor, avatar upload, theme switcher, password change
-│   ├── SimilarityFlagModal.jsx     # Side-by-side AST match viewer for plagiarized submissions
+│   ├── SimilarityFlagModal.jsx     # Shows a submission's flag reason (teacher)
 │   ├── Toast.jsx                   # Slide-in alert toast notification system
 │   └── Notifications/
 │       ├── NotificationBell.jsx    # Header notification badge with unread counter
 │       └── NotificationDropdown.jsx# Dropdown list with read/unread, deletion, and invitation actions
 ├── pages/
-│   ├── AdminDashboard.jsx          # Global TA evaluation dashboard with grade table and filters
+│   ├── AdminDashboard.jsx          # Grade table and filters (not imported by App.jsx)
 │   ├── AdminPortalPage.jsx         # Super-admin directory (User roles, Class pruning, Submissions)
 │   ├── ClassDetailPage.jsx         # Course workspace: Classwork tab, Evaluation tab, People tab
 │   ├── ClassroomPage.jsx           # Google Classroom-style grid of enrolled and taught classes
 │   ├── LoginPage.jsx               # Auth portal (Password login, Signup, OTP reset, Google OAuth)
-│   └── StudentPortal.jsx           # Student submission view, deadline countdowns, and published grades
+│   └── StudentPortal.jsx           # Student view (not imported by App.jsx)
 └── services/
     └── firebaseRealtime.js         # Realtime class stream listeners and announcement dispatchers
 ```
@@ -167,7 +170,9 @@ backend/
 ├── alembic/
 │   ├── env.py                  # Async migration runner connecting SQLAlchemy metadata to PostgreSQL
 │   └── versions/
-│       └── 9189970e1a0d_initial_schema.py # Complete database schema migration
+│       ├── 9189970e1a0d_initial_schema.py
+│       ├── a1c4f7d20b31_catch_up_schema.py
+│       └── b2d5a8e31c42_single_file_submissions.py
 ├── app/
 │   ├── __init__.py             # Package marker
 │   ├── config.py               # Pydantic BaseSettings loading .env configuration
@@ -177,7 +182,11 @@ backend/
 │   ├── auth.py                 # Password hashing (bcrypt), JWT handling, and RBAC dependencies
 │   ├── main.py                 # FastAPI application, CORS middleware, and REST endpoint routes
 │   ├── notebook_processing.py  # Notebook sanitizer: strips outputs, HTML, and ANSI escapes
-│   ├── similarity.py           # AST normalization and N-gram SequenceMatcher similarity engine
+│   ├── similarity.py           # Notebook and source file similarity (AST + token n-grams)
+│   ├── source_tokenizer.py     # Java, C++, C and JavaScript tokens for similarity
+│   ├── submission_processing.py # Turns any allowed file type into grading input
+│   ├── uploads.py              # Upload validation (type, size, content)
+│   ├── trustgrade/             # Optional prompt-injection hardening and explainability
 │   ├── grading.py              # LLM client logic: Google Gemini & Anthropic Claude interfaces
 │   ├── pipeline.py             # 7-node LangGraph batch grading orchestration engine
 │   ├── storage.py              # Cloudinary API file uploader and local disk caching manager
@@ -200,6 +209,7 @@ backend/
 | `POST` | `/auth/register` / `/signup`| Auth | Public | Creates student/admin account; returns JWT token |
 | `POST` | `/auth/login` | Auth | Public | Validates email/password credentials; returns JWT token |
 | `POST` | `/auth/google` | Auth | Public | Verifies Google OAuth token; auto-registers or logs in user |
+| `GET` | `/trustgrade/status` | TrustGrade | Authenticated | Whether TrustGrade is enabled |
 | `GET` | `/auth/me` | Auth | Authenticated | Retrieves profile of currently authenticated user |
 | `PUT` | `/auth/profile` | Auth | Authenticated | Updates user names, student ID string, or avatar |
 | `POST` | `/auth/profile/avatar` | Auth | Authenticated | Uploads user profile photo to Cloudinary / storage |
@@ -223,14 +233,14 @@ backend/
 | `POST` | `/classes/{class_id}/teachers/leave`| Classes| Co-teacher | Self-removes co-teacher from a class |
 | `GET` | `/notifications` | Notifications| Authenticated | Fetches persistent notifications and invitations |
 | `PATCH`| `/notifications/{id}/read` | Notifications| Recipient | Marks notification as read |
-| `POST` | `/submissions/upload` | Submissions | Student | Submits student `.ipynb` notebook before deadline |
-| `POST` | `/admin/assignments/{id}/submissions/upload` | Admin | Class Teacher | **Teacher Upload:** Uploads notebook on student's behalf |
+| `POST` | `/submissions/upload` | Submissions | Student | Submits a file of an allowed type before the deadline |
+| `POST` | `/admin/assignments/{id}/submissions/upload` | Admin | Class Teacher | **Teacher Upload:** Uploads a file on student's behalf |
 | `GET` | `/students/me/grades` | Students | Student | Returns published grades visible to the student |
 | `GET` | `/admin/assignments/{id}/grades`| Admin | Class Teacher | Returns complete grade & submission inspection roster |
 | `POST` | `/admin/assignments/{id}/publish-results`| Admin| Class Teacher | Toggles assignment grades visible to enrolled students |
 | `POST` | `/admin/assignments/{id}/unpublish-results`| Admin| Class Teacher | Hides assignment grades from students |
-| `GET` | `/admin/submissions/{id}/download`| Admin | Class Teacher | Downloads individual student `.ipynb` file |
-| `GET` | `/admin/assignments/{id}/download-all`| Admin| Class Teacher | Downloads all student notebooks packaged in a ZIP |
+| `GET` | `/admin/submissions/{id}/download`| Admin | Class Teacher | Downloads an individual student's file |
+| `GET` | `/admin/assignments/{id}/download-all`| Admin| Class Teacher | Downloads all submitted files in a ZIP |
 | `PATCH`| `/admin/grades/{id}` | Admin | Class Teacher | Manually edits marks, reasoning, or plagiarism flags |
 | `POST` | `/admin/submissions/{id}/recheck` | Admin | Class Teacher | Re-evaluates a single submission with latest rubric |
 | `POST` | `/admin/assignments/{id}/trigger-grading` | Admin | Class Teacher | Triggers 7-node LangGraph batch grading pipeline |
@@ -289,8 +299,8 @@ The PostgreSQL schema is managed declaratively via SQLAlchemy 2.0 with strict fo
 3. **`ClassEnrollment` (`class_enrollments` table):** Composite association table with `UniqueConstraint("class_id", "student_id")`.
 4. **`ClassTeacher` (`class_teachers` table):** Maps co-teachers to classes with co-instruction permissions.
 5. **`TeacherInvitation` (`teacher_invitations` table):** Tracks pending, accepted, and declined co-teaching invitations between teachers.
-6. **`Assignment` (`assignments` table):** Holds student-visible `description`, private instructor `llm_prompt`, private `rubric_text`, `max_marks`, `deadline`, `results_published` visibility toggle, and optional Cloudinary handout attachments.
-7. **`Submission` (`submissions` table):** Stores uploaded notebook location (`file_path` on local disk, `cloudinary_url` on cloud) and tracks pipeline progress via `SubmissionStatus` (`pending`, `processing`, `graded`, `flagged`, `error`).
+6. **`Assignment` (`assignments` table):** Holds student-visible `description`, private instructor `llm_prompt`, private `rubric_text`, `max_marks`, `deadline`, `results_published` visibility toggle, and optional Cloudinary handout attachments, and `allowed_file_types` (comma-separated, default `.ipynb`).
+7. **`Submission` (`submissions` table):** Stores the uploaded file's location (`file_path` on local disk, `cloudinary_url` on cloud), its `original_filename` and `file_type`, and tracks pipeline progress via `SubmissionStatus` (`pending`, `processing`, `graded`, `flagged`, `error`).
 8. **`Grade` (`grades` table):** Contains awarded `marks`, `max_marks`, AI `reasoning_text`, boolean `flagged`, `flag_reason`, and manual teacher override audit trails (`manually_edited`, `edited_by_admin_id`, `edited_at`).
 
 ---
@@ -347,6 +357,7 @@ class PipelineState(TypedDict, total=False):
     assignment_title: str
     assignment_description: str
     rubric_text: str
+    plagiarism_policy: str
     max_marks: float
     submissions: List[SubmissionItem]
     batch_id: Optional[str]
@@ -355,6 +366,7 @@ class PipelineState(TypedDict, total=False):
     errors: List[str]
     completed: bool
     direct_execution: bool
+    # plus poll settings and the runtime client and db_session
 ```
 
 ### 8.2 Detailed Node Walkthrough
@@ -362,8 +374,8 @@ class PipelineState(TypedDict, total=False):
 #### Node 1: `preprocess_node` (`backend/app/pipeline.py`)
 - Reads all submissions matching `assignment_id` where `status` is in `[pending, processing, error]`.
 - Flips their database status to `processing`.
-- Downloads or verifies local notebook files using `ensure_local_file()`.
-- Passes the `.ipynb` file to `notebook_processing.process_notebook()`:
+- Downloads or verifies local files using `ensure_local_file()`.
+- Calls `submission_processing.process_submission()`. A source file becomes one code cell, cut to `MAX_SOURCE_CHARS`. An `.ipynb` file goes to `notebook_processing.process_notebook()`:
   - Strips HTML tags and ANSI terminal color codes (`\x1b[...]`).
   - Removes base64 images, audio, and binary outputs.
   - Truncates oversized stream outputs to a maximum of 500 characters per item.
@@ -372,15 +384,16 @@ class PipelineState(TypedDict, total=False):
 - Extracts clean code cell tuples `[(cell_index, source_code), ...]`.
 
 #### Node 2: `similarity_check_node` (`backend/app/pipeline.py`)
-- Executes once across **all valid submissions** for the assignment.
-- Calls `similarity.find_similar_pairs(valid_subs, threshold=0.75)`.
-- If two or more students exhibit AST or token similarity $\ge 75\%$, a `SimilarityFlag` object is constructed containing matched cell indices, similarity percentage, and partner student identifiers.
-- Attaches the flag directly to the student's submission item in state.
+- Groups the submissions being graded by file type and compares only within a group. `.html` is skipped.
+- Notebooks: `find_similar_pairs(group, threshold=0.75)`.
+- `.py`, `.java`, `.cpp`, `.c`, `.js`: `find_similar_source_pairs(group, file_type, threshold=SIMILARITY_THRESHOLD_SOURCE)` (default 0.85). These flags are advisory.
+- Each flagged submission gets its highest-scoring flag, naming the partner (see section 10).
 
 #### Node 3: `build_grading_requests_node` (`backend/app/pipeline.py`)
 - Assembles system and user prompts for each student.
-- Injects the assignment instructions, rubric, and cleaned notebook code.
-- If a `SimilarityFlag` exists, it injects an explicit plagiarism warning instructing the model to flag the submission, award 0 marks, and document the matched partner.
+- Injects the assignment instructions, rubric, and processed code.
+- For a flagged notebook, injects a plagiarism warning naming the partner; the system prompt awards 0 marks for copy cases.
+- For source files the similarity section is the same whether or not there is a flag, so the model never sees it.
 - Prepares structured tool-call payloads (`_GRADE_TOOL`) or schema configuration.
 
 #### Node 4: `submit_batch_node` (`backend/app/pipeline.py`)
@@ -388,10 +401,10 @@ class PipelineState(TypedDict, total=False):
 - **Google Gemini Engine:**
   - Iterates through prepared submissions sequentially.
   - Enforces a 4.1-second inter-request delay (`asyncio.sleep(4.1)`) to respect Google AI Studio Free Tier rate limits (15 Requests Per Minute).
-  - Invokes `grading.grade_with_gemini()` using `gemini-flash-latest` with native `response_schema=GeminiGradeSchema`.
-  - Implements multi-model failover across `[gemini-flash-latest, gemini-3.5-flash-lite, gemini-3.7-flash, gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-2.5-flash]` upon encountering HTTP 429 / `RESOURCE_EXHAUSTED`.
+  - Invokes `grading.grade_with_gemini()` with native `response_schema=GeminiGradeSchema`. The model is `GEMINI_MODEL` (default `gemini-flash-latest` in `config.py`).
+  - Implements multi-model failover from the configured model through `[gemini-3.5-flash-lite, gemini-3.7-flash, gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-2.5-flash]` when a call fails (including HTTP 429 / `RESOURCE_EXHAUSTED`).
 - **Anthropic Claude Engine:**
-  - If configured, submits the entire payload to the Anthropic Message Batches API (`client.messages.batches.create`) or executes direct concurrent requests if `direct_execution=True`.
+  - If configured, submits the requests to the Anthropic Message Batches API (`client.messages.batches.create`), or calls the API one request at a time if `direct_execution=True`. The model is `claude-sonnet-4-5`.
 
 #### Node 5: `poll_batch_node` (`backend/app/pipeline.py`)
 - If using Claude Message Batches, polls the batch status every 2.0 seconds until `processing_status == "ended"` or timeout occurs (300 seconds).
@@ -401,7 +414,7 @@ class PipelineState(TypedDict, total=False):
 - Coerces raw LLM responses into structured `GradeResult` dataclasses:
   - Validates `marks`, `max_marks`, `reasoning`, `flagged`, and `flag_reason`.
   - Clamps marks within `[0.0, max_marks]`.
-  - **Plagiarism Safety Invariant:** If `similarity_flag` was provided but the LLM omitted `flagged=true`, the parser forcefully overrides `flagged=True` and populates `flag_reason` with the pre-computed AST match explanation.
+  - **Plagiarism Safety Invariant:** If `similarity_flag` was provided but the LLM omitted `flagged=true`, the parser forcefully overrides `flagged=True` and populates `flag_reason` with the pre-computed AST match explanation. For source files, the model's own flag is discarded and the advisory flag is applied after grading.
 - Handles isolated per-submission failures gracefully without crashing other cohort grades.
 
 #### Node 7: `persist_results_node` (`backend/app/pipeline.py`)
@@ -412,7 +425,7 @@ class PipelineState(TypedDict, total=False):
 
 ---
 
-## 9. Notebook Submission Lifecycle
+## 9. Submission Lifecycle
 
 ```
 [Student / Teacher]
@@ -437,8 +450,8 @@ class PipelineState(TypedDict, total=False):
         │
         ▼
 [LangGraph Execution]
-        ├── Cleaning & output truncation (notebook_processing.py)
-        ├── Dual-engine AST & N-gram plagiarism check (similarity.py)
+        ├── File processing (submission_processing.py)
+        ├── Similarity check within each file type (similarity.py)
         └── Gemini structured JSON evaluation against custom rubric (grading.py)
         │
         ▼
@@ -453,39 +466,36 @@ class PipelineState(TypedDict, total=False):
         │
         ▼
 [Student Visibility]
-        └── Student opens StudentPortal.jsx or Classwork tab to view scores and feedback
+        └── Student opens the Classwork tab to view scores and feedback (advisory source file flags are hidden)
 ```
 
 ---
 
 ## 10. Plagiarism & Similarity Detection Engine
 
-Implemented entirely in `backend/app/similarity.py`, the system detects illicit code sharing across submissions without incurring LLM token costs:
+Implemented in `backend/app/similarity.py` without LLM calls.
 
-### 10.1 Dual-Engine Methodology
-Each pair of student submissions is evaluated using two independent analysis vectors:
+### 10.1 Notebooks (`find_similar_pairs`, threshold 0.75)
+Each pair of code cells (cells under 20 characters are skipped) gets two scores:
 
-1. **Token-Level N-Gram Similarity (`_tokenize_code`):**
-   - Python's standard `tokenize` module generates a stream of lexical tokens.
-   - Strips comments, docstrings, indent/dedent markers, and whitespace.
-   - Normalizes literals: all strings become `"STR"` and numbers become `"NUM"`.
-   - Computes `difflib.SequenceMatcher` ratio on the token sequences.
-   - Catches: Direct copy-pasting, line reordering, and comment stripping.
+1. **Token score:** Jaccard similarity of token 3-grams from `tokenize` (comments and layout dropped, strings become `STR`, numbers `NUM`).
+2. **AST score:** variable and argument names are renamed to `v0, v1, ...` (function, class and attribute names are kept), the tree is unparsed, and 3-grams of its words are compared.
 
-2. **AST Structural Normalization (`_ast_normalize`):**
-   - Parses the code cell into an Abstract Syntax Tree via `ast.parse()`.
-   - Uses an `ast.NodeTransformer` subclass (`_VariableNormalizer`) to traverse variable, argument, and function names.
-   - Renames identifiers canonically in the order they appear (`v0, v1, v2...`).
-   - Unparses the normalized tree back into standard Python code.
-   - Computes `SequenceMatcher` ratio on the normalized code.
-   - Catches: Variable-renaming obfuscation (e.g., changing `total_loss` to `tl`).
-
-### 10.2 Combined Cell & Pair Scoring
 $$\text{Cell Score} = \max(\text{Token Score}, \text{AST Score})$$
 
-$$\text{Pair Overall Score} = \frac{\sum_{\text{matched cells}} \text{Cell Score} \times \text{Cell Length}}{\sum_{\text{matched cells}} \text{Cell Length}}$$
+Each cell of A takes its best match in B, counted if it reaches 0.65:
 
-- **Performance Optimization:** Cell token lists and AST representations are computed once and cached in a hash map `(submission_id, cell_index)`. A fast token Jaccard pre-filter eliminates ~80% of pairwise comparisons before expensive sequence matching runs.
+$$\text{Coverage} = \frac{\sum_{\text{matched}} \text{Cell Score} \times \text{Cell Tokens}}{\max(\text{Tokens}_A, \text{Tokens}_B)}$$
+
+Cells are weighted by token count, so longer variable names do not change the score. If a word-trigram check of the whole texts reaches 0.35, a `SequenceMatcher` ratio is also computed and the pair score is the larger of the two. Copy cases are awarded 0 marks.
+
+### 10.2 Source files (`find_similar_source_pairs`, threshold `SIMILARITY_THRESHOLD_SOURCE`, 0.85)
+- One file type at a time: `.py`, `.java`, `.cpp`, `.c`, `.js`. `.html` is not compared.
+- `.py` is scored like one notebook cell. The other languages use 3-grams of tokens normalized by `source_tokenizer.py`.
+- Files with fewer than 40 tokens are not compared.
+- Flags are **advisory**: marks do not change, the model does not see them, and `GET /students/me/grades` reports the submission as `graded`. Teachers see the flag, reason and partner.
+
+Token and AST features are computed once per source text and cached for the run.
 
 ---
 
@@ -508,7 +518,7 @@ $$\text{Pair Overall Score} = \frac{\sum_{\text{matched cells}} \text{Cell Score
 ### 11.2 Role-Based Access Control (RBAC)
 - Enforced via FastAPI dependencies in `backend/app/auth.py`:
   - `get_current_user`: Extracts and decodes Bearer token from headers or query parameters.
-  - `require_role(UserRole.admin)`: Enforces administrative / teacher privileges (returns HTTP 403 Forbidden if violated).
+  - `require_admin` (`require_role(UserRole.admin)`): Guards the global admin portal endpoints (HTTP 403 otherwise). Teacher endpoints use the class-level helper below.
   - Class-level authorization helper `is_user_teacher_or_admin(class_id, user, session)` in `backend/app/main.py`: Checks if the user is the class creator, a registered co-teacher in `class_teachers`, or a global admin.
 
 ---
@@ -516,12 +526,25 @@ $$\text{Pair Overall Score} = \frac{\sum_{\text{matched cells}} \text{Cell Score
 ## 12. Asynchronous Grading & Batch Processing
 
 Batch grading operations run asynchronously to prevent blocking the web server:
-- **FastAPI Background Tasks:** In `POST /admin/assignments/{id}/trigger-grading`, the LangGraph execution is dispatched using `BackgroundTasks.add_task(run_grading_pipeline, assignment_id)` unless `direct=True` is explicitly passed.
+- **FastAPI Background Tasks:** In `POST /admin/assignments/{id}/trigger-grading`, the LangGraph execution is always dispatched with `BackgroundTasks`. `direct=true` is passed on as `direct_execution`, which only changes the Anthropic path (direct calls instead of Message Batches); the request still returns immediately.
 - **Database Status Lifecycle:**
   - Before execution: Submissions are marked `pending`.
   - Pipeline start: Switched to `processing`.
   - Pipeline completion: Flipped to `graded`, `flagged`, or `error`.
 - **Teacher Rate-Limit Pacing:** When evaluating multiple student submissions via Google Gemini Free Tier, an automated 4.1-second pacing delay ensures operations stay strictly below the 15 RPM quota limit.
+
+---
+
+## 12a. TrustGrade (`backend/app/trustgrade/`)
+
+Off unless `TRUSTGRADE_ENABLED=true`. When on, grading:
+- hardens the system prompt and adds a canary token (`prompt_guard.py`),
+- wraps the submission in an untrusted-content boundary (`sanitizer.py`),
+- adds explainability instructions and an improvement hint (`explain.py`),
+- redacts leaked secrets from the reasoning (`redaction.py`),
+- validates marks and flags (`output_validator.py`).
+
+The injection detector (`detector.py`, `ml_detector.py`) and rubric hashing (`integrity.py`) are not called by the grading pipeline. The UI components are in `frontend/src/components/trustgrade/`. Prompt text still says "notebook" for every file type.
 
 ---
 
@@ -533,7 +556,7 @@ Batch grading operations run asynchronously to prevent blocking the web server:
 2. **Anthropic Claude API:**
    - Alternate grading provider supporting large batch evaluations via the Message Batches API.
 3. **Cloudinary Cloud Storage:**
-   - Secure raw cloud storage for assignment handouts and student `.ipynb` notebook submissions with local filesystem fallback.
+   - Secure raw cloud storage for assignment handouts and student submissions with local filesystem fallback.
 4. **Google Firebase Firestore:**
    - Powers real-time class stream announcements, teacher posts, and student discussion feeds.
 5. **Brevo & Resend Email Services:**

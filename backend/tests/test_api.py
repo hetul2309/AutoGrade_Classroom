@@ -199,17 +199,72 @@ async def test_student_blocked_from_admin_endpoints(api_client, seed_users, test
     student = seed_users["student_a"]
     headers = auth_headers(student)
 
+    # A real grade: a missing id returns 404 before the permission check.
+    async with AsyncSessionLocal() as session:
+        submission = Submission(
+            assignment_id=test_assignment.id,
+            student_id=student.id,
+            file_path="dummy.ipynb",
+            status=SubmissionStatus.graded,
+        )
+        session.add(submission)
+        await session.flush()
+        grade = Grade(
+            submission_id=submission.id,
+            marks=50.0,
+            max_marks=100.0,
+            reasoning_text="Original.",
+            graded_at=datetime.now(timezone.utc),
+        )
+        session.add(grade)
+        await session.commit()
+        submission_id, grade_id = submission.id, grade.id
+
     # 1. Viewing assignment grades dashboard
     resp = await api_client.get(f"/admin/assignments/{test_assignment.id}/grades", headers=headers)
     assert resp.status_code == 403
 
     # 2. Patching a grade
-    resp = await api_client.patch("/admin/grades/1", json={"marks": 90.0}, headers=headers)
+    resp = await api_client.patch(f"/admin/grades/{grade_id}", json={"marks": 90.0}, headers=headers)
     assert resp.status_code == 403
 
     # 3. Triggering grading
     resp = await api_client.post(f"/admin/assignments/{test_assignment.id}/trigger-grading", headers=headers)
     assert resp.status_code == 403
+
+    # 4. Every other admin endpoint
+    for method, url in [
+        ("post", f"/admin/assignments/{test_assignment.id}/publish-results"),
+        ("post", f"/admin/assignments/{test_assignment.id}/unpublish-results"),
+        ("get", f"/admin/assignments/{test_assignment.id}/download-all"),
+        ("post", f"/admin/submissions/{submission_id}/recheck"),
+        ("get", "/admin/stats"),
+        ("get", "/admin/users"),
+        ("get", "/admin/classes"),
+        ("get", "/admin/submissions"),
+        ("delete", f"/admin/users/{student.id}"),
+    ]:
+        resp = await getattr(api_client, method)(url, headers=headers)
+        assert resp.status_code == 403, url
+
+    resp = await api_client.put(f"/admin/users/{student.id}", json={"role": "admin"}, headers=headers)
+    assert resp.status_code == 403
+    resp = await api_client.post(
+        f"/admin/assignments/{test_assignment.id}/submissions/upload",
+        data={"student_id": str(student.id)},
+        files={"file": ("lab.ipynb", b"{}", "application/json")},
+        headers=headers,
+    )
+    assert resp.status_code == 403
+    resp = await api_client.post(
+        "/admin/assignments",
+        json={"title": "T", "description": "D", "deadline": "2030-01-01T00:00:00Z"},
+        headers=headers,
+    )
+    assert resp.status_code == 403
+
+    async with AsyncSessionLocal() as session:
+        assert (await session.get(Grade, grade_id)).marks == 50.0
 
 
 @pytest.mark.asyncio
@@ -503,3 +558,61 @@ async def test_create_assignment_allowed_file_types(api_client, seed_users):
     assert resp.json()["allowed_file_types"] == [".js"]
     await api_client.delete(f"/assignments/{resp.json()['id']}", headers=headers)
     await api_client.delete(f"/classes/{class_id}", headers=headers)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Similarity flags are hidden from students for source files
+# ══════════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("file_type, file_name, shown", [
+    (".py", "main.py", "graded"),
+    (".java", "Main.java", "graded"),
+    (None, "main.cpp", "graded"),  # type taken from the path
+    (".ipynb", "lab.ipynb", "flagged"),
+])
+async def test_student_view_of_similarity_flag(
+    api_client, seed_users, test_assignment, file_type, file_name, shown
+):
+    student = seed_users["student_a"]
+    reason = "Possible copy: 99% similar to Bob Test (bob_test@course.edu)."
+
+    async with AsyncSessionLocal() as session:
+        (await session.get(Assignment, test_assignment.id)).results_published = True
+        submission = Submission(
+            assignment_id=test_assignment.id,
+            student_id=student.id,
+            file_path=file_name,
+            file_type=file_type,
+            status=SubmissionStatus.flagged,
+        )
+        session.add(submission)
+        await session.flush()
+        session.add(Grade(
+            submission_id=submission.id,
+            marks=80.0,
+            max_marks=100.0,
+            reasoning_text="Works.",
+            flagged=True,
+            flag_reason=reason,
+            graded_at=datetime.now(timezone.utc),
+        ))
+        await session.commit()
+
+    resp = await api_client.get("/students/me/grades", headers=auth_headers(student))
+    assert resp.status_code == 200
+    [view] = resp.json()
+    assert view["status"] == shown
+    assert view["marks"] == 80.0
+    assert "flag_reason" not in view and "flagged" not in view
+    assert "bob" not in resp.text.lower()
+
+    # The teacher still sees everything.
+    resp = await api_client.get(
+        f"/admin/assignments/{test_assignment.id}/grades",
+        headers=auth_headers(seed_users["admin"]),
+    )
+    [item] = [i for i in resp.json() if i["student_id"] == student.id]
+    assert item["flagged"] is True
+    assert item["flag_reason"] == reason
+    assert item["submission_status"] == "flagged"

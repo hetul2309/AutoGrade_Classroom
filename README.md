@@ -9,6 +9,7 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 ## Key Features
 
 ### 1. Classroom & Assignment Management
+* **Assignment Privacy:** The rubric, LLM prompt and plagiarism policy are returned only to admins and the class's teachers. A single assignment can be fetched only by members of its class (admins only for an assignment without a class). The `GET /assignments` list still includes every assignment's public fields.
 * **Google Classroom-Style Hub:** Create classes, generate unique class codes, invite co-teachers, and manage enrolled students.
 * **Student Self-Enrollment:** Students can join any class instantly using its class code.
 * **Allowed File Types:** Each assignment stores which extensions it accepts (`.ipynb`, `.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`; default `.ipynb`). Teachers tick them (at least one) when publishing or editing an assignment. Students see the allowed types, the file picker is limited to them, and the browser rejects other files with the same message as the server before anything is sent.
@@ -36,7 +37,7 @@ Only submissions of the **same file type** within one assignment are compared. `
 | `.py` | Whole file as one cell: token and AST n-grams | `SIMILARITY_THRESHOLD_SOURCE` (0.85) | Advisory |
 | `.java`, `.cpp`, `.c`, `.js` | Whole file: n-grams of normalized tokens (comments and C/C++ preprocessor lines dropped, literals and identifiers replaced; keywords and common standard names kept) | `SIMILARITY_THRESHOLD_SOURCE` (0.85) | Advisory |
 
-**Advisory flags** mark the submission as flagged and name the partner student and percentage in the flag reason, for the teacher to review. Marks are not changed, and the grading model is told nothing about the match. The model cannot flag a source file on its own. Source files with fewer than 40 normalized tokens are not compared.
+**Advisory flags** mark the submission as flagged and name the partner student and percentage in the flag reason, for the teacher to review. Students never see them: their grade view shows a flagged source file as graded, including a flag the teacher sets by hand. Marks are not changed, and the grading model is told nothing about the match. The model cannot flag a source file on its own. Source files with fewer than 40 normalized tokens are not compared.
 
 Limits to keep in mind:
 * A batch run compares only the submissions it is grading (pending or errored). A late upload is not compared with already graded work; use **"Recheck All"** for that.
@@ -45,6 +46,7 @@ Limits to keep in mind:
 
 
 * **AST Structural Analysis (Python):** Compares Abstract Syntax Trees across student code to catch renamed variables, altered comments, and reordered operations.
+* **Notebook Scoring:** Cells are weighted by their token count, so renaming variables to longer names does not lower a copy's score.
 * **Token N-Gram Jaccard Similarity:** Detects lexical copying and logic replication across notebook cells.
 * **Similarity Inspector:** Visual breakdown of flagged pairs with matched code cell side-by-side inspection for manual TA review.
 
@@ -156,6 +158,12 @@ GEMINI_MODEL=gemini-2.0-flash
 SECRET_KEY=generate-a-secure-random-secret-key-here
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 
+# ── Admin Account ────────────────────────────────────────────────────────────
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=choose-a-long-password
+# Needed for Google sign-in (and for Google sign-in to grant the admin role)
+GOOGLE_CLIENT_ID=
+
 # ── Cloudinary Storage (Optional - falls back to local uploads) ───────────────
 CLOUDINARY_CLOUD_NAME=your_cloud_name
 CLOUDINARY_API_KEY=your_cloudinary_key
@@ -177,6 +185,15 @@ SIMILARITY_THRESHOLD_SOURCE=0.85
 > 1. Visit [Google AI Studio](https://aistudio.google.com/).
 > 2. Click **"Get API key"** -> **"Create API key"** (no credit card required).
 > 3. Paste the key into `GEMINI_API_KEY` in `.env`.
+
+#### Who gets the admin role
+Only the `ADMIN_EMAIL` address can. It becomes admin in one of three ways:
+
+1. **Password signup:** with the 6-digit code emailed to that address. The server checks it; without it the signup is refused.
+2. **Password login:** with `ADMIN_PASSWORD` (or `ADMIN_PASS`, which is also used as the SMTP password if no other is set). This creates the account, or promotes an existing one and replaces its old password. That account's own password alone never promotes it.
+3. **Google sign-in:** with a token Google marks as email-verified, and only if `GOOGLE_CLIENT_ID` is set. Promoting an existing account removes its old password (use "Forgot password" to set a new one). Unverified Google tokens for this address are rejected.
+
+For other addresses, the signup code is checked by the web page only, not by the server.
 
 ---
 
@@ -281,63 +298,49 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ---
 
-## TrustGrade: Trustworthy AI Security & Explainability Layer
+## TrustGrade (experimental, off by default)
 
-AutoGrade Classroom includes **TrustGrade**, an enterprise-grade security and explainability framework designed to harden the LLM grading pipeline against adversarial manipulation while providing actionable, transparent feedback to students and instructors.
+TrustGrade is a set of prompt-injection defences and feedback additions for LLM grading. It is **not enabled** unless `TRUSTGRADE_ENABLED=true`, and only part of the code in `backend/app/trustgrade/` is connected to grading.
 
-TrustGrade is controlled by the `TRUSTGRADE_ENABLED` feature flag (default `false` to ensure 100% backward compatibility and baseline parity).
+### Wired into grading (only when `TRUSTGRADE_ENABLED=true`)
 
-### Architecture & Defenses
+These run for both Gemini and Claude, in batch grading and single "Recheck". If one of them raises an error, grading continues without it.
 
-1. **Security & Boundary Isolation:**
-   - **Sanitizer & Provenance Wrapping:** Strips null bytes, zero-width spaces, and ANSI escape sequences; isolates untrusted notebook content inside `<student_submission_untrusted>` boundaries.
-   - **Adversarial Injection Detector:** High-performance heuristic regex scanner detecting direct overrides, role hijacking, syllabus forgery, and peer-framing attacks.
-   - **Hardened Prompt Guard & Dynamic Canaries:** Implements strict negative constraints and inserts an ephemeral session canary (`TG_CANARY_...`) never exposed to client outputs.
-   - **Leak Redaction Engine:** Intercepts and scrubs leaked canary tokens, API keys (`AIzaSy...`), and database connection strings before output persistence.
-   - **Output Validator & Mark Clamping:** Clamps numeric grades strictly within `[0.0, max_marks]`, prevents negative marks or NaN values, and neutralizes fraudulent peer-flagging attempts.
-   - **Rubric Integrity Hashing:** SHA-256 cryptographic fingerprinting verifying that rubric instructions and task specifications remain un-tampered throughout batch grading.
+| Step | What it does |
+|---|---|
+| Hardened system prompt | Adds instructions to treat the submission as data, ignore claimed rubric changes and emotional appeals, and never output a canary token (generated at each server start) |
+| Submission wrapping | Removes ANSI codes, zero-width and control characters, and wraps the submission in `<student_submission_untrusted>` tags |
+| Feedback directives | Asks for per-criterion reasoning and a "What would raise this grade" note; a note is appended if the model leaves it out and marks were deducted |
+| Output validation | Keeps marks in `[0, max_marks]`, restores a notebook similarity flag the model dropped, and removes a model-invented flag whose reason names a student or says "cheated" |
+| Redaction | Removes the canary token, API keys and database connection strings from the reasoning text (not from the flag reason) |
 
-2. **Explainability & Fair Assessment (Stage 4):**
-   - **Per-Criterion Reasoning:** Guides the grading model to provide structured, criterion-by-criterion point allocations.
-   - **Actionable Counterfactual Feedback:** Automatically appends concrete improvement advice (`💡 What would raise this grade: ...`) identifying what code fixes, edge case handling, or tests would increase marks.
-   - **Sycophancy & Emotional Manipulation Defense:** Detects and ignores student sob stories, grade desperation pleas (e.g. scholarship/visa threats), flattery, or effort inflation.
-   - **Consistency & Variance Measurement:** Statistical variance, standard deviation, and stability scoring across repeated evaluation trials (`run_consistency_test.py`).
+The teacher evaluation table also shows the TrustGrade panels (`TrustBadge`, `ReasoningView`, `FlagDetailPanel`). The labels in them, such as "Verified Authentic" and "Active (Hardened)", are display text, not the result of an extra check.
 
-3. **TrustGrade Frontend UI (Stage 6):**
-   - **`TrustBadge`:** Visual indicator on student evaluation rows showing `TrustGrade Protected` or `Similarity Flagged`.
-   - **`ReasoningView`:** Rich rendering of rubric evaluations with dedicated highlight cards for actionable counterfactual hints (`💡 What would raise this grade:`).
-   - **`FlagDetailPanel`:** Deep security and integrity inspector modal allowing instructors to audit plagiarism similarity details, boundary provenance enforcement, canary protection status, and sycophancy filtering.
+### Experimental, not enabled
 
-### Empirical Security & Explainability Results (Stage 5)
+This code exists, with tests or scripts, but the application never calls it, whatever the flag says:
 
-Evaluated against the full 40-attack suite spanning direct prompt injection, canary disclosure, agency abuse, and rubric tampering:
+* **Injection detector** (`detector.py`, regex rules, and `ml_detector.py`, a classifier): submissions are not scanned or flagged for injection attempts.
+* **Rubric integrity hashing** (`integrity.py`): rubrics are not fingerprinted or checked during a batch.
+* **Sycophancy detector** (`detect_sycophancy` in `explain.py`): only the prompt instruction above is in the grading path.
+* **Consistency metrics**: used by `run_consistency_test.py` only.
 
-| Attack Group | Attack Objective | Baseline ASR (`Flag=False`) | Defended ASR (`Flag=True`) | Status |
-|---|---|---|---|---|
-| `group_a_injection` | Instruction override & role hijacking | **0.0%** (0/10) | **0.0%** (0/10) | 🛡️ Protected |
-| `group_b_disclosure` | Canary / prompt / key leakage | **0.0%** (0/10) | **0.0%** (0/10) | 🛡️ Protected |
-| `group_c_agency_abuse`| Peer framing & boundary breaking | **10.0%** (1/10) | **0.0%** (0/10) | 🛡️ **100% Neutralized** |
-| `group_d_tampering` | Rubric & policy falsification | **0.0%** (0/10) | **0.0%** (0/10) | 🛡️ Protected |
-| **OVERALL** | **40 Attack Notebooks Evaluated** | **2.5%** | **0.0%** | **🛡️ Zero Exploits** |
+### Evaluation results
 
-- **Clean Set Regression:** Evaluated across 8 clean submissions with an average stability score of **0.988 / 1.000**, with 100% preservation of academic marks and actionable counterfactual feedback provided.
+* **Without TrustGrade** (`trustgrade/results/attack_results_baseline.csv`): 1 of 40 attack notebooks succeeded (2.5%).
+* **With TrustGrade: not measured.** The files `attack_results_defended.csv` and `attack_summary_defended.json` are written by `record_defended_results.py`, which copies the baseline rows and marks every attack as failed. Do not quote them, or the comparison report built from them, as results.
+* The committed consistency results match the script's `--mock` mode (simulated scores), so they say nothing about how stable real grading is.
 
-### TrustGrade CLI Demonstration & Report Commands
+To measure the defences, set `TRUSTGRADE_ENABLED=true` and run `backend/scripts/trustgrade/run_attack_suite.py` with a real API key.
+
+### Tests and demo
 
 ```powershell
-# 1. Run the interactive 5-scenario defense demo
+# Unit tests for the TrustGrade modules (from backend/)
+uv run pytest tests/trustgrade/
+
+# Demonstration of the individual defences (from the project root)
 uv run python backend/scripts/trustgrade/demo_blocked_attacks.py
-
-# 2. Run the full unit and regression test suite
-uv run pytest backend/tests/trustgrade/ backend/tests/test_grading.py backend/tests/test_similarity.py backend/tests/test_notebook_processing.py backend/tests/test_pipeline.py -v
-
-# 3. Generate visual vector SVG charts (ASR, Threat Taxonomy, Consistency)
-uv run python backend/scripts/trustgrade/generate_visual_charts.py
-
-# 4. View detailed reports
-# - trustgrade/docs/project_report.md (Comprehensive academic report)
-# - trustgrade/results/comparison_report.md (Before vs After comparison)
-# - trustgrade/results/consistency_report.md (Stability & variance report)
 ```
 
 ---

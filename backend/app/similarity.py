@@ -246,8 +246,9 @@ def _pair_score(
     """
     Compare all code cells from submission A against all code cells from B.
 
-    For each cell in A, find the best-matching cell in B, weighted by cell
-    length. The expensive full-text SequenceMatcher only runs when a cheap
+    For each cell in A, find the best-matching cell in B, weighted by its token
+    count. Characters are not used: a copy renamed to longer identifiers would
+    score lower. The expensive full-text SequenceMatcher only runs when a cheap
     Jaccard pre-check says the notebooks are already alike.
 
     Returns (overall_score, matched_cells_above_threshold).
@@ -274,14 +275,14 @@ def _pair_score(
                 best_match.cell_index_b = idx_b
 
         if best_match and best_match.combined_score >= cell_threshold:
-            weight = len(src_a.strip())
+            weight = len(_get_cell_features(src_a)[0])
             weighted_score += best_match.combined_score * weight
             total_weight += weight
             matched.append(best_match)
 
-    total_len_a = sum(len(src.strip()) for _, src in cells_a)
-    total_len_b = sum(len(src.strip()) for _, src in cells_b)
-    max_total = max(total_len_a, total_len_b, 1)
+    total_tokens_a = sum(len(_get_cell_features(src)[0]) for _, src in cells_a)
+    total_tokens_b = sum(len(_get_cell_features(src)[0]) for _, src in cells_b)
+    max_total = max(total_tokens_a, total_tokens_b, 1)
 
     if full_a is None:
         full_a = "\n\n".join(src.strip() for _, src in cells_a if src.strip())

@@ -294,6 +294,7 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
         student_id: studentId.trim(),
         password: signupPassword,
         confirm_password: confirmPassword,
+        otp: signupOtp.trim(),
       };
       const data = await registerApi(registerData);
       onLoginSuccess(data);

@@ -52,6 +52,7 @@ class RegisterRequest(BaseModel):
     student_id: str
     password: str
     confirm_password: str
+    otp: Optional[str] = None  # checked only for the ADMIN_EMAIL address
 
 
 

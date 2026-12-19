@@ -72,6 +72,7 @@ from app.models import (
     UserRole,
 )
 from app.pipeline import run_grading_pipeline
+from app.submission_processing import NOTEBOOK_TYPE, resolve_file_type
 from app.storage import (
     delete_file_from_cloudinary,
     ensure_local_file,
@@ -428,6 +429,15 @@ async def register(
             detail=f"An account with email '{email_clean}' already exists. Please log in.",
         )
 
+    # The admin role needs proof that the caller reads this mailbox.
+    if user_role == UserRole.admin and not verify_stored_otp(
+        email_clean, "signup", payload.otp or "", consume=True
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or expired verification code.",
+        )
+
     # Check if student_id is numeric and can be used as primary key id if available
     user_id = None
     if student_id_clean.isdigit():
@@ -493,14 +503,12 @@ async def login(
     user = res.scalar_one_or_none()
 
     if is_admin:
-        # Check against configured admin password or DB password
-        pw_matches = False
-        if admin_pass and payload.password == admin_pass:
-            pw_matches = True
-        elif user and verify_password(payload.password, user.hashed_password):
-            pw_matches = True
-
-        if not pw_matches:
+        # Check against configured admin password or DB password. Only the
+        # configured password can create the admin or promote an account.
+        used_admin_pass = bool(admin_pass) and payload.password == admin_pass
+        if not used_admin_pass and not (
+            user and verify_password(payload.password, user.hashed_password)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect email or password",
@@ -523,8 +531,10 @@ async def login(
             await session.commit()
             await session.refresh(user)
             logger.info("Admin user created automatically on login: %s (ID: %d)", user.email, user.id)
-        elif user.role != UserRole.admin:
+        elif user.role != UserRole.admin and used_admin_pass:
             user.role = UserRole.admin
+            # Drop the old password: whoever set it was never verified.
+            user.hashed_password = hash_password(payload.password)
             await session.commit()
             await session.refresh(user)
     else:
@@ -560,7 +570,9 @@ async def google_auth(
 ):
     """
     Authenticates a user via Google Sign-In ID token.
-    If the email matches the configured admin email, sets the role to admin.
+    If the email matches the configured admin email, sets the role to admin,
+    provided GOOGLE_CLIENT_ID is configured (so the token was issued to this app).
+    That email is rejected unless Google says it is verified.
     Otherwise, registers them as a student.
     Marks profile_completed = False for new users missing student ID so they can set it.
     """
@@ -597,6 +609,13 @@ async def google_auth(
     last_name = id_info.get("family_name", "").strip() or ""
     picture = id_info.get("picture", None)
     is_admin = is_admin_email(email)
+    if is_admin and id_info.get("email_verified") not in (True, "true"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google account did not provide a verified email",
+        )
+    # Without a client ID, a token issued to any other app would be accepted.
+    grant_admin = is_admin and bool(client_id)
 
     # Detect student ID from email (e.g. 202401045@...) or numeric identifier
     email_user = email.split("@")[0] if "@" in email else ""
@@ -624,20 +643,22 @@ async def google_auth(
             name=name,
             first_name=first_name,
             last_name=last_name,
-            student_id_str="ADMIN" if is_admin else detected_student_id,
+            student_id_str="ADMIN" if grant_admin else detected_student_id,
             email=email,
             hashed_password=hash_password(random_pw),
-            role=UserRole.admin if is_admin else UserRole.student,
+            role=UserRole.admin if grant_admin else UserRole.student,
             avatar_url=picture,
-            profile_completed=True if is_admin else False,  # Prompt student to add student ID
+            profile_completed=True if grant_admin else False,  # Prompt student to add student ID
         )
         session.add(user)
         await session.commit()
         await session.refresh(user)
         logger.info("New user registered via Google: %s (%s, ID: %d, Role: %s)", user.name, user.email, user.id, user.role.value)
     else:
-        if is_admin and user.role != UserRole.admin:
+        if grant_admin and user.role != UserRole.admin:
             user.role = UserRole.admin
+            # Drop the old password: whoever set it was never verified.
+            user.hashed_password = hash_password(secrets.token_urlsafe(16))
             await session.commit()
             await session.refresh(user)
             logger.info("Promoted user %s to admin role upon Google sign-in", user.email)
@@ -668,16 +689,17 @@ async def get_my_profile(current_user: Student = Depends(get_current_user)):
 
 # ── Assignment Helper ─────────────────────────────────────────────────────────
 
-def format_assignment_response(a: Assignment, is_admin: bool = True) -> AssignmentResponse:
+def format_assignment_response(a: Assignment, *, include_private: bool) -> AssignmentResponse:
+    """include_private must be True only for the class's teachers and admins."""
     has_att = bool((a.attachment_path and os.path.exists(a.attachment_path)) or a.cloudinary_url)
     return AssignmentResponse(
         id=a.id,
         class_id=a.class_id,
         title=a.title,
         description=a.description,
-        llm_prompt=a.llm_prompt if is_admin else None,
-        rubric_text=a.rubric_text if is_admin else "",
-        plagiarism_policy=a.plagiarism_policy if is_admin else None,
+        llm_prompt=a.llm_prompt if include_private else None,
+        rubric_text=a.rubric_text if include_private else "",
+        plagiarism_policy=a.plagiarism_policy if include_private else None,
         max_marks=a.max_marks,
         deadline=a.deadline,
         results_published=a.results_published,
@@ -1031,7 +1053,7 @@ async def list_class_assignments(
     )
     res = await session.execute(stmt)
     is_instructor_or_admin = await is_user_teacher_or_admin(id, current_user, session)
-    return [format_assignment_response(a, is_admin=is_instructor_or_admin) for a in res.scalars().all()]
+    return [format_assignment_response(a, include_private=is_instructor_or_admin) for a in res.scalars().all()]
 
 
 @app.post(
@@ -1124,7 +1146,7 @@ async def create_class_assignment(
         "Teacher %s created assignment id=%d in class id=%d (attachment=%s, cloudinary=%s)",
         current_user.name, assignment.id, id, bool(assignment.attachment_path), bool(assignment.cloudinary_url)
     )
-    return format_assignment_response(assignment, is_admin=True)
+    return format_assignment_response(assignment, include_private=True)
 
 
 @app.patch("/assignments/{id}", response_model=AssignmentResponse, tags=["Assignments"])
@@ -1156,6 +1178,11 @@ async def update_assignment(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only teachers of this class can edit its assignments.",
             )
+    elif current_user.role != UserRole.admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins can edit this assignment.",
+        )
 
     content_type = request.headers.get("content-type", "").lower()
 
@@ -1259,7 +1286,7 @@ async def update_assignment(
         len(assignment.description or ""), len(assignment.llm_prompt or ""),
         len(assignment.rubric_text or ""), len(assignment.plagiarism_policy or "")
     )
-    return format_assignment_response(assignment, is_admin=True)
+    return format_assignment_response(assignment, include_private=True)
 
 
 @app.get("/assignments/{id}/attachment", tags=["Assignments"])
@@ -2041,10 +2068,24 @@ async def list_assignments(
     session: AsyncSession = Depends(get_db),
     current_user: Student = Depends(get_current_user),
 ):
-    """Lists all available assignments."""
+    """
+    Lists all assignments. The rubric, LLM prompt and plagiarism policy are
+    included only for admins and for teachers of the assignment's class.
+    """
     stmt = select(Assignment).order_by(Assignment.created_at.desc())
-    res = await session.execute(stmt)
-    return [format_assignment_response(a) for a in res.scalars().all()]
+    assignments = (await session.execute(stmt)).scalars().all()
+    taught_class_ids = set(
+        (await session.execute(
+            select(Class.id).where(Class.teacher_id == current_user.id).union(
+                select(ClassTeacher.class_id).where(ClassTeacher.teacher_id == current_user.id)
+            )
+        )).scalars().all()
+    )
+    is_admin = current_user.role == UserRole.admin
+    return [
+        format_assignment_response(a, include_private=is_admin or a.class_id in taught_class_ids)
+        for a in assignments
+    ]
 
 
 @app.get("/assignments/{id}", response_model=AssignmentResponse, tags=["Assignments"])
@@ -2053,18 +2094,25 @@ async def get_assignment(
     session: AsyncSession = Depends(get_db),
     current_user: Student = Depends(get_current_user),
 ):
-    """Fetches details of a single assignment by ID."""
+    """
+    Fetches one assignment. Allowed for admins and the class's teachers, and for
+    enrolled students, who do not get the rubric, LLM prompt or plagiarism policy.
+    An assignment without a class is visible to admins only.
+    """
     assignment = await session.get(Assignment, id)
     if not assignment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
 
-    is_admin = current_user.role == UserRole.admin
     if assignment.class_id:
-        target_class = await session.get(Class, assignment.class_id)
-        if target_class and target_class.teacher_id == current_user.id:
-            is_admin = True
+        is_instructor = await is_user_teacher_or_admin(assignment.class_id, current_user, session)
+        if not is_instructor:
+            await get_accessible_class(assignment.class_id, current_user, session)
+    else:
+        is_instructor = current_user.role == UserRole.admin
+        if not is_instructor:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
-    return format_assignment_response(assignment, is_admin=is_admin)
+    return format_assignment_response(assignment, include_private=is_instructor)
 
 
 
@@ -2112,7 +2160,7 @@ async def create_assignment(
         "User %s (id=%d) created assignment id=%d: '%s'",
         current_user.name, current_user.id, assignment.id, assignment.title,
     )
-    return format_assignment_response(assignment, is_admin=True)
+    return format_assignment_response(assignment, include_private=True)
 
 
 # ── Submission Storage ────────────────────────────────────────────────────────
@@ -2257,13 +2305,20 @@ async def get_my_grades(
         )
 
         is_published = bool(sub.assignment and sub.assignment.results_published)
+        # Source file similarity flags are advisory and for teachers only.
+        shown_status = sub.status
+        if (
+            shown_status == SubmissionStatus.flagged
+            and resolve_file_type(sub.file_type, sub.file_path or "") != NOTEBOOK_TYPE
+        ):
+            shown_status = SubmissionStatus.graded
         views.append(
             StudentGradeView(
                 submission_id=sub.id,
                 assignment_id=sub.assignment_id,
                 assignment_title=sub.assignment.title if sub.assignment else "Unknown Assignment",
                 file_name=fname,
-                status=sub.status.value if is_published else "pending",
+                status=shown_status.value if is_published else "pending",
                 marks=grade.marks if (grade and is_published) else None,
                 max_marks=grade.max_marks if (grade and is_published) else None,
                 reasoning_text=grade.reasoning_text if (grade and is_published) else None,
@@ -2326,7 +2381,7 @@ async def publish_assignment_results(
     await session.commit()
     await session.refresh(assignment)
     logger.info("Teacher %s published results for assignment id=%d ('%s')", current_user.name, assignment.id, assignment.title)
-    return format_assignment_response(assignment, is_admin=True)
+    return format_assignment_response(assignment, include_private=True)
 
 
 @app.post("/admin/assignments/{id}/unpublish-results", response_model=AssignmentResponse, tags=["Admin"])
@@ -2352,7 +2407,7 @@ async def unpublish_assignment_results(
     await session.commit()
     await session.refresh(assignment)
     logger.info("Teacher %s unpublished results for assignment id=%d ('%s')", current_user.name, assignment.id, assignment.title)
-    return format_assignment_response(assignment, is_admin=True)
+    return format_assignment_response(assignment, include_private=True)
 
 @app.get(
     "/admin/assignments/{id}/grades",

@@ -22,7 +22,7 @@ async def grade_rows(world, assignment_id):
 
 async def test_assignment_responses_list_allowed_types(world):
     aid = await world.assignment(".py,.c")
-    one = await world.client.get(f"/assignments/{aid}", headers=headers(world.alice))
+    one = await world.client.get(f"/assignments/{aid}", headers=headers(world.admin))
     assert one.json()["allowed_file_types"] == [".py", ".c"]
     listed = await world.client.get("/assignments", headers=headers(world.admin))
     [mine] = [a for a in listed.json() if a["id"] == aid]

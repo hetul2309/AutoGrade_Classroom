@@ -239,6 +239,22 @@ class TestFindSimilarPairs:
         assert len(flags) == 1
         assert flags[0].overall_score > 0.75
 
+    def test_copy_with_much_longer_names_caught(self):
+        """Longer identifiers must not dilute the score of a copy."""
+        longer = RENAMED_VAR_CODE
+        for name in ("features", "targets", "weight", "bias", "predictions", "history"):
+            longer = longer.replace(name, f"the_students_own_very_descriptive_{name}_value")
+        assert len(longer) > 2 * len(ORIGINAL_CODE)
+
+        subs = [
+            make_submission(1, 101, [ORIGINAL_CODE]),
+            make_submission(2, 102, [longer]),
+        ]
+        for pair in (subs, subs[::-1]):
+            flags = find_similar_pairs(pair, threshold=0.75)
+            assert len(flags) == 1
+            assert flags[0].overall_score > 0.75
+
     def test_different_submissions_not_flagged(self):
         subs = [
             make_submission(1, 101, [ORIGINAL_CODE]),
