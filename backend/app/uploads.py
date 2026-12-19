@@ -105,14 +105,20 @@ def stored_display_name(file_path: str, assignment_id: int, student_id: int) -> 
     return name
 
 
-def download_name_and_type(submission) -> tuple[str, str]:
-    """Download filename ("<student id>_<name>") and Content-Type for a submission."""
+def submission_name_and_type(submission) -> tuple[str, str]:
+    """A submission's filename and extension, also for rows from before either was stored."""
     name = submission.original_filename or stored_display_name(
         submission.file_path, submission.assignment_id, submission.student_id
     )
     ext = submission.file_type or extension_of(name)
     if ext not in MEDIA_TYPES:
         ext = ".ipynb"  # rows from before file types existed are notebooks
+    return name, ext
+
+
+def download_name_and_type(submission) -> tuple[str, str]:
+    """Download filename ("<student id>_<name>") and Content-Type for a submission."""
+    name, ext = submission_name_and_type(submission)
     if extension_of(name) != ext:
         name += ext
     return f"{submission.student_id}_{name}", MEDIA_TYPES[ext]

@@ -37,6 +37,7 @@ import EditAssignmentModal from '../components/EditAssignmentModal';
 import EditGradeModal from '../components/EditGradeModal';
 import SimilarityFlagModal from '../components/SimilarityFlagModal';
 import Toast from '../components/Toast';
+import { checkFileType, getAllowedTypes } from '../fileTypes';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { TrustBadge, ReasoningView, FlagDetailPanel } from '../components/trustgrade';
 import { getTrustgradeStatusApi } from '../services/trustgradeApi';
@@ -113,7 +114,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [publishingResults, setPublishingResults] = useState(false);
 
-  // Notebook download states
+  // Download states
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [downloadingSubId, setDownloadingSubId] = useState(null);
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState(null);
@@ -361,15 +362,29 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
     }
   };
 
+  const handleStudentFileChange = (assignment, event) => {
+    const file = event.target.files[0];
+    event.target.value = ''; // so picking the same file again is noticed
+    if (!file) return;
+    const typeError = checkFileType(file, getAllowedTypes(assignment));
+    if (typeError) {
+      setToast({ message: typeError, type: 'error' });
+      setSelectedFile(null);
+      return;
+    }
+    setSelectedFile(file);
+    setUploadingAssignmentId(assignment.id);
+  };
+
   const handleStudentUpload = async (assignmentId) => {
     if (!selectedFile) {
-      setToast({ message: 'Please select a .ipynb file first', type: 'error' });
+      setToast({ message: 'Please select a file first', type: 'error' });
       return;
     }
     setUploadSubmitting(true);
     try {
       await uploadSubmissionApi(assignmentId, selectedFile);
-      setToast({ message: 'Notebook submitted successfully!', type: 'success' });
+      setToast({ message: 'File submitted successfully!', type: 'success' });
       setSelectedFile(null);
       setUploadingAssignmentId(null);
       // Refresh my grades
@@ -434,7 +449,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       const freshGrades = await getAdminAssignmentGradesApi(selectedAssignmentId);
       setEvalGrades(freshGrades);
       setRecheckingSubId(null);
-      setToast({ message: `Re-evaluated notebook for ${updatedGrade.student_name}! Status: Graded (${updatedGrade.marks}/${updatedGrade.max_marks})`, type: 'success' });
+      setToast({ message: `Re-evaluated submission for ${updatedGrade.student_name}! Status: Graded (${updatedGrade.marks}/${updatedGrade.max_marks})`, type: 'success' });
     } catch (err) {
       const errMsg = err.message || '';
       try {
@@ -557,11 +572,12 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
     if (!item.submission_id) return;
     setDownloadingSubId(item.submission_id);
     try {
-      const fname = `${item.student_id}_submission.ipynb`;
+      // Used only if the server's Content-Disposition cannot be read.
+      const fname = `${item.student_id}_${item.original_filename || 'submission'}`;
       await downloadSingleSubmissionApi(item.submission_id, fname);
-      setToast({ message: `Downloaded notebook for ${item.student_name}`, type: 'success' });
+      setToast({ message: `Downloaded file for ${item.student_name}`, type: 'success' });
     } catch (err) {
-      setToast({ message: err.message || 'Failed to download notebook', type: 'error' });
+      setToast({ message: err.message || 'Failed to download file', type: 'error' });
     } finally {
       setDownloadingSubId(null);
     }
@@ -744,6 +760,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       {editingGrade && (
         <EditGradeModal
           gradeItem={editingGrade}
+          allowedTypes={getAllowedTypes(assignments.find((a) => a.id === editingGrade.assignment_id))}
           onClose={() => setEditingGrade(null)}
           onSaveSuccess={(updatedItem, customMessage) => {
             setEditingGrade(null);
@@ -945,7 +962,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
             style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '12px 20px', fontWeight: '600', fontSize: '0.92rem' }}
           >
             <Cpu size={18} />
-            <span>Notebook Evaluation & Grading</span>
+            <span>Submission Evaluation & Grading</span>
             <span className="badge badge-pending" style={{ padding: '2px 8px', fontSize: '0.72rem' }}>
               TA Checker
             </span>
@@ -996,7 +1013,9 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
               {assignments.map((ass) => {
                 const myGrade = studentGrades.find((g) => g.assignment_id === ass.id);
-                const isUploaded = Boolean(myGrade);
+                // Entries without a submission_id mean nothing was turned in.
+                const isUploaded = Boolean(myGrade?.submission_id);
+                const allowedTypes = getAllowedTypes(ass);
                 const isGraded = Boolean(ass.results_published && myGrade?.marks !== null && myGrade?.marks !== undefined);
 
                 return (
@@ -1164,7 +1183,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                       </div>
                     )}
 
-                    {/* Student Notebook & Grading 2-Card Display */}
+                    {/* Student Submission & Grading 2-Card Display */}
                     {!isTeacher && (() => {
                       const isPastDeadline = new Date() > new Date(ass.deadline);
                       const isSelectedForThis = uploadingAssignmentId === ass.id && selectedFile;
@@ -1197,6 +1216,10 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                               )}
                             </div>
 
+                            <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: '10px' }}>
+                              Allowed file types: <strong>{allowedTypes.join(', ')}</strong>
+                            </div>
+
                             {isUploaded ? (
                               <div>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', padding: '12px 14px', borderRadius: '10px', marginBottom: '12px' }}>
@@ -1204,7 +1227,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                     <FileText size={20} color="var(--primary)" />
                                     <div>
                                       <div style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--text-main)' }}>
-                                        {myGrade.file_name || 'demolab.ipynb'}
+                                        {myGrade.file_name || 'Submitted file'}
                                       </div>
                                       <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
                                         Turned in: {new Date(myGrade.submitted_at).toLocaleString()}
@@ -1225,15 +1248,12 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                         style={{ cursor: 'pointer', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px' }}
                                       >
                                         <RotateCw size={14} />
-                                        <span>{isSelectedForThis ? 'Choose Different File' : 'Choose Replacement .ipynb'}</span>
+                                        <span>{isSelectedForThis ? 'Choose Different File' : `Choose Replacement (${allowedTypes.join(', ')})`}</span>
                                         <input
                                           type="file"
-                                          accept=".ipynb"
+                                          accept={allowedTypes.join(',')}
                                           style={{ display: 'none' }}
-                                          onChange={(e) => {
-                                            setSelectedFile(e.target.files[0] || null);
-                                            setUploadingAssignmentId(ass.id);
-                                          }}
+                                          onChange={(e) => handleStudentFileChange(ass, e)}
                                         />
                                       </label>
 
@@ -1272,15 +1292,12 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                         style={{ cursor: 'pointer', fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                                       >
                                         <Upload size={16} />
-                                        <span>{isSelectedForThis ? selectedFile.name : 'Choose .ipynb Notebook'}</span>
+                                        <span>{isSelectedForThis ? selectedFile.name : `Choose File (${allowedTypes.join(', ')})`}</span>
                                         <input
                                           type="file"
-                                          accept=".ipynb"
+                                          accept={allowedTypes.join(',')}
                                           style={{ display: 'none' }}
-                                          onChange={(e) => {
-                                            setSelectedFile(e.target.files[0] || null);
-                                            setUploadingAssignmentId(ass.id);
-                                          }}
+                                          onChange={(e) => handleStudentFileChange(ass, e)}
                                         />
                                       </label>
                                       {isSelectedForThis && (
@@ -1296,7 +1313,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                       className="btn-primary"
                                       style={{ fontSize: '0.84rem', padding: '8px 18px' }}
                                     >
-                                      {uploadSubmitting ? 'Uploading...' : 'Turn In Notebook'}
+                                      {uploadSubmitting ? 'Uploading...' : 'Turn In File'}
                                     </button>
                                   </div>
                                 ) : (
@@ -1339,15 +1356,15 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                               )}
                             </div>
 
-                            {!isUploaded ? (
+                            {!isUploaded && !isGraded ? (
                               <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>
-                                Turn in your Jupyter notebook above to receive an AI evaluation and score breakdown.
+                                Turn in your file above to receive an AI evaluation and score breakdown.
                               </div>
                             ) : !isGraded ? (
                               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', background: 'rgba(255, 106, 0, 0.08)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
                                 <Clock size={16} color="var(--primary)" />
                                 <div style={{ fontSize: '0.84rem', color: 'var(--text-main)' }}>
-                                  <strong>Result Pending:</strong> Your notebook has been submitted successfully and is queued for AI grading by your instructor.
+                                  <strong>Result Pending:</strong> Your file has been submitted successfully and is queued for AI grading by your instructor.
                                 </div>
                               </div>
                             ) : (
@@ -1377,7 +1394,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
         </div>
       )}
 
-      {/* TAB 2: NOTEBOOK EVALUATION & GRADING (TEACHER ONLY) */}
+      {/* TAB 2: SUBMISSION EVALUATION & GRADING (TEACHER ONLY) */}
       {activeTab === 'evaluation' && isTeacher && (
         <div>
           {/* Assignment Selector & Global Actions Bar */}
@@ -1484,7 +1501,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                     color: 'var(--accent-cyan)',
                     fontWeight: '600'
                   }}
-                  title="Download a ZIP archive containing all uploaded student notebook files"
+                  title="Download a ZIP archive containing all uploaded student files"
                 >
                   {downloadingZip ? (
                     <>
@@ -1810,7 +1827,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Student</th>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Status</th>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Marks</th>
-                  <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Notebook</th>
+                  <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>File</th>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>AI Reasoning & Evaluation</th>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase', textAlign: 'right' }}>Actions</th>
                 </tr>
@@ -1878,9 +1895,13 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                           )}
                         </td>
 
-                        {/* Individual Student Notebook Download */}
+                        {/* Submitted file and its download */}
                         <td style={{ padding: '14px 18px' }}>
                           {!isNoSub ? (
+                            <>
+                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginBottom: '6px', maxWidth: '180px', wordBreak: 'break-all' }}>
+                              {item.original_filename}
+                            </div>
                             <button
                               onClick={() => handleDownloadSingle(item)}
                               disabled={downloadingSubId === item.submission_id}
@@ -1896,15 +1917,16 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                 color: 'var(--accent-cyan)',
                                 borderRadius: '8px'
                               }}
-                              title={`Download ${item.student_name}'s uploaded .ipynb file`}
+                              title={`Download ${item.student_name}'s uploaded file (${item.original_filename})`}
                             >
                               {downloadingSubId === item.submission_id ? (
                                 <div className="animate-spin" style={{ width: '12px', height: '12px', border: '2px solid var(--accent-cyan)', borderTopColor: 'transparent', borderRadius: '50%' }} />
                               ) : (
                                 <FileDown size={13} />
                               )}
-                              <span>.ipynb</span>
+                              <span>{item.file_type}</span>
                             </button>
+                            </>
                           ) : (
                             <span style={{ color: 'var(--text-dim)', fontWeight: '700', paddingLeft: '8px' }}>—</span>
                           )}
@@ -1970,9 +1992,9 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                               }}
                               title={
                                 isNoSub
-                                  ? 'Cannot recheck: student did not submit a notebook'
+                                  ? 'Cannot recheck: student did not submit a file'
                                   : isThisRechecking
-                                    ? 'Currently re-evaluating notebook...'
+                                    ? 'Currently re-evaluating submission...'
                                     : 'Recheck this student submission with latest prompt & rubric'
                               }
                             >
@@ -2642,7 +2664,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
               Are you sure you want to permanently delete <strong style={{ color: 'var(--text-main)' }}>"{assignmentToDelete.title}"</strong>?
               <div style={{ marginTop: '12px', padding: '12px 14px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '10px' }}>
                 <span style={{ color: '#ef4444', fontWeight: '600', fontSize: '0.84rem' }}>
-                  ⚠️ Warning: All student notebook submissions, grades, evaluations, and uploaded handouts for this assignment will be permanently removed. This action cannot be undone.
+                  ⚠️ Warning: All student submissions, grades, evaluations, and uploaded handouts for this assignment will be permanently removed. This action cannot be undone.
                 </span>
               </div>
             </div>
@@ -2739,7 +2761,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
               {confirmActionModal.type === 'delete' && (
                 <>
                   Are you sure you want to permanently delete <strong style={{ color: 'var(--text-main)' }}>{classData?.name}</strong>?
-                  This will permanently remove all assignments, student notebook submissions, grades, and enrollments.
+                  This will permanently remove all assignments, student submissions, grades, and enrollments.
                   <span style={{ display: 'block', marginTop: '8px', color: '#ef4444', fontWeight: '600' }}>
                     This action cannot be undone.
                   </span>
@@ -2748,7 +2770,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
               {confirmActionModal.type === 'leave' && (
                 <>
                   Are you sure you want to leave <strong style={{ color: 'var(--text-main)' }}>{classData?.name}</strong> as a co-teacher?
-                  You will no longer be able to create assignments, view student submissions, or grade notebooks for this class.
+                  You will no longer be able to create assignments, view student submissions, or grade submissions for this class.
                 </>
               )}
               {confirmActionModal.type === 'unenroll' && (

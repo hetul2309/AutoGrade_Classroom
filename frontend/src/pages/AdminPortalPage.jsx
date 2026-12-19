@@ -357,14 +357,14 @@ export default function AdminPortalPage({ currentUser, onSwitchToCourses }) {
             {stats?.total_assignments ?? 0}
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: '4px' }}>
-            Jupyter notebook lab assignments
+            Lab and programming assignments
           </div>
         </div>
 
         <div className="glass-panel" style={{ padding: '20px', borderRadius: '14px', border: '1px solid var(--border-subtle)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
             <span style={{ fontSize: '0.82rem', fontWeight: '600', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              Notebook Submissions
+              Submissions
             </span>
             <CheckCircle2 size={20} color="#10b981" />
           </div>
@@ -784,7 +784,7 @@ export default function AdminPortalPage({ currentUser, onSwitchToCourses }) {
                     <th style={{ padding: '14px 18px', fontWeight: '700' }}>Sub ID</th>
                     <th style={{ padding: '14px 18px', fontWeight: '700' }}>Student</th>
                     <th style={{ padding: '14px 18px', fontWeight: '700' }}>Course & Assignment</th>
-                    <th style={{ padding: '14px 18px', fontWeight: '700' }}>Notebook File</th>
+                    <th style={{ padding: '14px 18px', fontWeight: '700' }}>File</th>
                     <th style={{ padding: '14px 18px', fontWeight: '700' }}>Status</th>
                     <th style={{ padding: '14px 18px', fontWeight: '700' }}>Score</th>
                     <th style={{ padding: '14px 18px', fontWeight: '700' }}>Submitted At</th>
@@ -794,7 +794,7 @@ export default function AdminPortalPage({ currentUser, onSwitchToCourses }) {
                   {filteredSubmissions.length === 0 ? (
                     <tr>
                       <td colSpan={7} style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)' }}>
-                        No notebook submissions recorded.
+                        No submissions recorded.
                       </td>
                     </tr>
                   ) : (

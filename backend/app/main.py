@@ -118,6 +118,7 @@ from app.uploads import (
     ValidatedUpload,
     download_name_and_type,
     stored_display_name,
+    submission_name_and_type,
     validate_upload,
 )
 
@@ -686,6 +687,12 @@ def format_assignment_response(a: Assignment, is_admin: bool = True) -> Assignme
         created_at=a.created_at,
         allowed_file_types=a.allowed_file_types,
     )
+
+
+def submission_file_fields(submission: Submission) -> dict:
+    """The file name and type shown in AdminGradeItem."""
+    name, ext = submission_name_and_type(submission)
+    return {"original_filename": name, "file_type": ext}
 
 
 def parse_file_types_or_422(value) -> str:
@@ -2405,6 +2412,7 @@ async def get_assignment_grades_for_admin(
                     AdminGradeItem(
                         grade_id=grade.id if grade else None,
                         submission_id=sub.id,
+                        **submission_file_fields(sub),
                         student_id=sub.student_id,
                         student_id_str=sub.student.student_id_str if (sub.student and sub.student.student_id_str) else (student.student_id_str if student else None),
                         student_name=sub.student.name if sub.student else student.name,
@@ -2456,6 +2464,7 @@ async def get_assignment_grades_for_admin(
                 AdminGradeItem(
                     grade_id=grade.id if grade else None,
                     submission_id=sub.id,
+                    **submission_file_fields(sub),
                     student_id=sub.student_id,
                     student_id_str=sub.student.student_id_str if sub.student else None,
                     student_name=sub.student.name if sub.student else "Unknown",
@@ -2641,6 +2650,7 @@ async def edit_grade_manually(
     return AdminGradeItem(
         grade_id=grade.id,
         submission_id=sub.id,
+        **submission_file_fields(sub),
         student_id=sub.student_id,
         student_id_str=student.student_id_str if student else None,
         student_name=student.name if student else "Unknown",
@@ -2751,6 +2761,7 @@ async def upload_student_submission_by_teacher(
     return AdminGradeItem(
         grade_id=None,
         submission_id=submission_obj.id,
+        **submission_file_fields(submission_obj),
         student_id=student.id,
         student_id_str=student.student_id_str,
         student_name=student.name,
@@ -2852,6 +2863,7 @@ async def recheck_single_submission(
     return AdminGradeItem(
         grade_id=grade_obj.id,
         submission_id=sub.id,
+        **submission_file_fields(sub),
         student_id=sub.student_id,
         student_id_str=student.student_id_str if student else None,
         student_name=student.name if student else "Unknown",

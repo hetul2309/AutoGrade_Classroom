@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, PlusCircle, Sparkles, FileUp, FileText, CheckCircle, ShieldAlert, Cpu } from 'lucide-react';
 import { createClassAssignmentApi } from '../api';
+import FileTypeSelector from './FileTypeSelector';
 
 export default function CreateClassAssignmentModal({ classId, onClose, onCreated }) {
   const getDefaultDeadline = () => {
@@ -15,6 +16,7 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
   const [maxMarks, setMaxMarks] = useState(100);
   const [deadline, setDeadline] = useState(getDefaultDeadline());
   const [attachment, setAttachment] = useState(null);
+  const [fileTypes, setFileTypes] = useState(['.ipynb']);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -23,7 +25,7 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
     setDescription(
       'Implement a Convolutional Neural Network (CNN) architecture using PyTorch or TensorFlow. ' +
       'Train your model on the CIFAR-10 dataset to classify images into 10 categories. ' +
-      'Your notebook must include data loading, model definition, training loop with loss curves, and evaluation.'
+      'Your submission must include data loading, model definition, training loop with loss curves, and evaluation.'
     );
     setRubricText(
       'Grading Breakdown (100 marks total):\n' +
@@ -44,6 +46,10 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (fileTypes.length === 0) {
+      setError('Select at least one allowed file type.');
+      return;
+    }
     setSaving(true);
     setError(null);
 
@@ -53,6 +59,7 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
       formData.append('description', description);
       formData.append('rubric_text', rubricText);
       formData.append('max_marks', maxMarks);
+      formData.append('allowed_file_types', fileTypes.join(','));
       formData.append('deadline', new Date(deadline).toISOString());
       if (attachment) {
         formData.append('attachment', attachment);
@@ -149,6 +156,8 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
                   required
                 />
               </div>
+
+              <FileTypeSelector value={fileTypes} onChange={setFileTypes} />
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', color: 'var(--text-muted)', marginBottom: '6px' }}>

@@ -326,6 +326,8 @@ class AdminGradeItem(BaseModel):
     student_name: str
     student_email: str
     assignment_id: int
+    original_filename: Optional[str] = None  # both None when nothing was submitted
+    file_type: Optional[str] = None
     marks: Optional[float] = None
     max_marks: Optional[float] = None
     reasoning_text: Optional[str] = None

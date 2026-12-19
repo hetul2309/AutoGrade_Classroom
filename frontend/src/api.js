@@ -28,6 +28,30 @@ export function clearAuthSession() {
   localStorage.removeItem('user');
 }
 
+// FastAPI sends `detail` as a string, or as a list of {msg} for invalid requests.
+function formatErrorDetail(detail) {
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) return detail.map((d) => d.msg || JSON.stringify(d)).join('; ');
+  return JSON.stringify(detail);
+}
+
+/** The server's filename from Content-Disposition (RFC 5987 form first), else `fallback`. */
+export function filenameFromDisposition(disposition, fallback) {
+  if (!disposition) return fallback;
+  const extended = disposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  if (extended) {
+    try {
+      return decodeURIComponent(extended[1].trim());
+    } catch {
+      // Badly encoded: fall through to the plain form.
+    }
+  }
+  const plain = disposition.match(/filename\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;]+))/i);
+  if (!plain) return fallback;
+  const name = plain[1] !== undefined ? plain[1].replace(/\\(.)/g, '$1') : plain[2].trim();
+  return name || fallback;
+}
+
 export async function apiRequest(endpoint, options = {}) {
   const token = getAuthToken();
   const headers = {
@@ -71,7 +95,9 @@ export async function apiRequest(endpoint, options = {}) {
   if (!response.ok) {
     let errorDetail = 'Request failed';
     if (responseData && typeof responseData === 'object' && responseData.detail) {
-      errorDetail = typeof responseData.detail === 'string' ? responseData.detail : JSON.stringify(responseData.detail);
+      errorDetail = formatErrorDetail(responseData.detail);
+    } else if (response.status === 413) {
+      errorDetail = 'File is too large.'; // e.g. a proxy's HTML error page
     } else if (typeof responseData === 'string' && responseData.trim()) {
       errorDetail = responseData;
     }
@@ -299,28 +325,20 @@ export async function unpublishAssignmentResultsApi(assignmentId) {
   });
 }
 
-export async function downloadSingleSubmissionApi(submissionId, filename = 'student_submission.ipynb') {
+export async function downloadSingleSubmissionApi(submissionId, filename = 'student_submission') {
   const token = getAuthToken();
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const res = await fetch(`${API_BASE}/admin/submissions/${submissionId}/download`, { headers });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to download student notebook.');
+    throw new Error(err.detail || 'Failed to download the submitted file.');
   }
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('text/html')) {
-    throw new Error('Server returned an HTML page instead of a notebook file. Please check backend connection.');
+    throw new Error('Server returned an HTML page instead of the submitted file. Please check backend connection.');
   }
 
-  // Parse filename from Content-Disposition header if available
-  const disposition = res.headers.get('content-disposition');
-  let finalFilename = filename;
-  if (disposition && disposition.includes('filename=')) {
-    const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-    if (match && match[1]) {
-      finalFilename = match[1].replace(/['"]/g, '').trim();
-    }
-  }
+  const finalFilename = filenameFromDisposition(res.headers.get('content-disposition'), filename);
 
   const blob = await res.blob();
   const url = window.URL.createObjectURL(blob);
@@ -346,15 +364,7 @@ export async function downloadAllSubmissionsZipApi(assignmentId, zipName = 'all_
     throw new Error('Server returned an HTML page instead of a ZIP file. Please check backend connection.');
   }
 
-  // Parse filename from Content-Disposition header if available
-  const disposition = res.headers.get('content-disposition');
-  let finalZipName = zipName;
-  if (disposition && disposition.includes('filename=')) {
-    const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-    if (match && match[1]) {
-      finalZipName = match[1].replace(/['"]/g, '').trim();
-    }
-  }
+  const finalZipName = filenameFromDisposition(res.headers.get('content-disposition'), zipName);
 
   const blob = await res.blob();
   const url = window.URL.createObjectURL(blob);
@@ -533,14 +543,7 @@ export async function downloadAssignmentAttachmentApi(assignmentId, filename = '
     throw new Error('Server returned an HTML page instead of the attachment file. Please check backend connection.');
   }
 
-  const disposition = res.headers.get('content-disposition');
-  let finalFilename = filename;
-  if (disposition && disposition.includes('filename=')) {
-    const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-    if (match && match[1]) {
-      finalFilename = match[1].replace(/['"]/g, '').trim();
-    }
-  }
+  const finalFilename = filenameFromDisposition(res.headers.get('content-disposition'), filename);
 
   const blob = await res.blob();
   const url = window.URL.createObjectURL(blob);

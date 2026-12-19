@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { X, Edit3, Calendar, FileUp, FileText, CheckCircle, Cpu, Sparkles, Trash2 } from 'lucide-react';
 import { updateAssignmentApi } from '../api';
+import { getAllowedTypes } from '../fileTypes';
+import FileTypeSelector from './FileTypeSelector';
 
 export default function EditAssignmentModal({ assignment, onClose, onUpdated, onDelete }) {
   // Format existing deadline ISO string to YYYY-MM-DDTHH:mm for datetime-local input
@@ -22,6 +24,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
   const [maxMarks, setMaxMarks] = useState(assignment.max_marks || 100);
   const [deadline, setDeadline] = useState(formatForInput(assignment.deadline));
   const [attachment, setAttachment] = useState(null);
+  const [fileTypes, setFileTypes] = useState(getAllowedTypes(assignment));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -40,6 +43,10 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (fileTypes.length === 0) {
+      setError('Select at least one allowed file type.');
+      return;
+    }
     setSaving(true);
     setError(null);
 
@@ -49,6 +56,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
       formData.append('description', description);
       formData.append('rubric_text', rubricText);
       formData.append('max_marks', maxMarks);
+      formData.append('allowed_file_types', fileTypes.join(','));
       if (deadline) {
         formData.append('deadline', new Date(deadline).toISOString());
       }
@@ -209,6 +217,8 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
                 </div>
               </div>
 
+              <FileTypeSelector value={fileTypes} onChange={setFileTypes} />
+
               {/* PDF Handout Attachment */}
               <div style={{ marginTop: '4px' }}>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', color: 'var(--text-muted)', marginBottom: '6px' }}>
@@ -257,7 +267,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-purple)' }}>
                 <Cpu size={18} />
                 <h4 style={{ fontSize: '0.95rem', fontWeight: '700', color: 'var(--text-main)', margin: 0 }}>
-                  2. AI Notebook Evaluator — Grading Rubric
+                  2. AI Evaluator — Grading Rubric
                 </h4>
               </div>
               <span className="badge badge-pending" style={{ fontSize: '0.72rem' }}>
@@ -266,7 +276,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
             </div>
 
             <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginBottom: '12px' }}>
-              Provide the exact evaluation criteria and mark allocation. This textual rubric is passed directly into the AI evaluator to score student notebooks.
+              Provide the exact evaluation criteria and mark allocation. This textual rubric is passed directly into the AI evaluator to score student submissions.
             </p>
 
             <div>

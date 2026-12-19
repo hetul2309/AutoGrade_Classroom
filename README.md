@@ -11,7 +11,7 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 ### 1. Classroom & Assignment Management
 * **Google Classroom-Style Hub:** Create classes, generate unique class codes, invite co-teachers, and manage enrolled students.
 * **Student Self-Enrollment:** Students can join any class instantly using its class code.
-* **Allowed File Types (backend only so far):** Each assignment stores which extensions it accepts (`.ipynb`, `.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`; default `.ipynb`), settable through the assignment create and update APIs. Uploads, downloads and grading work for all of these types (see below); the web UI still offers only `.ipynb`.
+* **Allowed File Types:** Each assignment stores which extensions it accepts (`.ipynb`, `.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`; default `.ipynb`). Teachers tick them (at least one) when publishing or editing an assignment. Students see the allowed types, the file picker is limited to them, and the browser rejects other files with the same message as the server before anything is sent.
 * **Submission Uploads & Downloads:** Both upload APIs (student, and teacher on behalf of a student) check the extension (case-insensitive) against the assignment's types and reject empty files, files containing null bytes, and `.ipynb` files that are not valid JSON. Size limits are `MAX_UPLOAD_MB_NOTEBOOK` (default 10) for `.ipynb` and `MAX_UPLOAD_MB_SOURCE` (default 1) for everything else. Source files need not be UTF-8. Single and ZIP downloads keep the original filename and extension; `.html` and `.js` are always sent as `text/plain` attachments. The Cloudinary copy is optional: if it fails, the file is kept on local disk only, which on hosts with temporary disks means it is lost at the next redeploy.
 * **ZIP Filename:** The ZIP is named from the ASCII letters and digits of the assignment title, or `assignment_<id>` when it has none (for example a Hindi title).
 * **Rich Assignments:** Publish assignments with lab handout attachments (PDFs/docs), submission deadlines, private LLM prompts, academic marking rubrics, and custom cheating/plagiarism policies.
@@ -36,17 +36,17 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 
 ### 4. Teacher Evaluation & Review Dashboard
 * **Real-Time Grading Table:** Filter students by status (`Graded`, `Pending`, `Flagged`, `No Submission`) and search by name, student ID, or email.
-* **Teacher Assignment Upload (On Behalf of Student):** Teachers can upload or replace a `.ipynb` notebook for any student directly inside the "Edit" modal to accept late or offline submissions without reopening the assignment deadline. Uploading changes the student's status to `Pending` and enables single "Recheck" and batch "Recheck All" grading.
+* **Teacher Assignment Upload (On Behalf of Student):** Teachers can upload or replace a file (of the assignment's allowed types) for any student directly inside the "Edit" modal to accept late or offline submissions without reopening the assignment deadline. Uploading changes the student's status to `Pending` and enables single "Recheck" and batch "Recheck All" grading.
 * **Manual Overrides & Audit Trail:** Teachers can manually adjust marks, edit AI reasoning, or toggle copy flags with timestamps and teacher ID logging.
 * **Live Recheck System:** Single-student re-evaluation or batch **"Recheck All"** using updated rubrics and prompts.
 * **Publish/Unpublish Workflow:** Grades and AI feedback remain completely private until the teacher reviews and publishes them to students.
 * **Bulk Exports:**
-  * Download all student notebook files in a single `.zip` archive.
+  * Download all submitted files in a single `.zip` archive, or one at a time from the table, which shows each file's name and type (`original_filename` and `file_type` in the admin grades API).
   * Export student grades, submission timestamps, and AI feedback to Excel `.csv`.
 
 ### 5. Student Portal
 * **Clean Student Workspace:** View enrolled classes, deadlines, and assignment handouts.
-* **Notebook Turn-In:** Upload `.ipynb` notebooks with drag-and-drop support.
+* **File Turn-In:** Upload one file of an allowed type; the name of the current submission is shown.
 * **Resubmission Window:** Replace turned-in files at any time before the deadline.
 * **Private Feedback View:** View scores, rubric breakdown, and AI feedback once published by the instructor.
 
@@ -95,6 +95,7 @@ Notebook_Grading_System/
 ├── frontend/
 │   ├── src/
 │   │   ├── api.js                # Centralized API client with JWT interceptors
+│   │   ├── fileTypes.js          # Allowed submission types & browser-side check
 │   │   ├── components/           # UI Modals, Navbar, Toast, Spinners
 │   │   ├── pages/
 │   │   │   ├── LoginPage.jsx     # Authentication with Quick-Fill demo buttons
@@ -238,11 +239,11 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 1. Instructor publishes assignment with rubric, max marks & handout.
                          │
                          ▼
-2. Students upload .ipynb notebooks before deadline.
+2. Students upload a file of an allowed type before the deadline.
    (Status: 'pending' — NO automated grading runs yet; teachers can also upload on behalf of late students via Edit modal).
                          │
                          ▼
-3. Instructor opens "Notebook Evaluation & Grading" tab.
+3. Instructor opens "Submission Evaluation & Grading" tab.
    Clicks "Grade Pending" or "Recheck All".
                          │
                          ▼

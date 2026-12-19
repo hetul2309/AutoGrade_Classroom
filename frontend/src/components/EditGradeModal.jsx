@@ -1,8 +1,9 @@
 import React, { useState, useRef } from 'react';
 import { X, Save, AlertTriangle, ShieldCheck, Upload, FileCode, CheckCircle2, Clock } from 'lucide-react';
 import { patchGradeApi, uploadStudentSubmissionByTeacherApi } from '../api';
+import { checkFileType } from '../fileTypes';
 
-export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
+export default function EditGradeModal({ gradeItem, allowedTypes, onClose, onSaveSuccess }) {
   const [marks, setMarks] = useState(gradeItem.marks ?? 0);
   const [reasoning, setReasoning] = useState(gradeItem.reasoning_text || '');
   const [flagged, setFlagged] = useState(gradeItem.flagged || false);
@@ -15,19 +16,22 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
   const fileInputRef = useRef(null);
+  const allowedList = allowedTypes.join(', ');
 
   const hasGradedSubmission = Boolean(gradeItem.grade_id);
   const hasSubmission = Boolean(gradeItem.submission_id && gradeItem.submission_status !== 'no_submission');
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = ''; // so picking the same file again is noticed
     setUploadError(null);
     if (!file) {
       setSelectedFile(null);
       return;
     }
-    if (!file.name.endsWith('.ipynb')) {
-      setUploadError('Invalid file type. Only Jupyter Notebook (.ipynb) files are allowed.');
+    const typeError = checkFileType(file, allowedTypes);
+    if (typeError) {
+      setUploadError(typeError);
       setSelectedFile(null);
       return;
     }
@@ -36,7 +40,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
 
   const handleUploadSubmit = async () => {
     if (!selectedFile) {
-      setUploadError('Please select a .ipynb notebook file to upload.');
+      setUploadError(`Please select a file to upload (${allowedList}).`);
       return;
     }
 
@@ -52,7 +56,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
       if (onSaveSuccess) {
         onSaveSuccess(
           updatedItem,
-          `Notebook uploaded successfully for ${gradeItem.student_name}! Status changed to Pending.`
+          `File uploaded successfully for ${gradeItem.student_name}! Status changed to Pending.`
         );
       }
     } catch (err) {
@@ -65,7 +69,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!hasGradedSubmission) {
-      setError('Cannot edit: submission has not been graded yet. Upload a notebook first and click Recheck.');
+      setError('Cannot edit: submission has not been graded yet. Upload a file first and click Recheck.');
       return;
     }
 
@@ -122,9 +126,9 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
                   <Upload size={18} color="var(--primary)" />
                 </div>
                 <div>
-                  <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '700' }}>Upload Student Assignment (.ipynb)</h4>
+                  <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '700' }}>Upload Student Assignment ({allowedList})</h4>
                   <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-dim)' }}>
-                    Submit or replace a notebook on behalf of the student (for late turn-ins or offline submissions)
+                    Submit or replace a file on behalf of the student (for late turn-ins or offline submissions)
                   </p>
                 </div>
               </div>
@@ -161,7 +165,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
 
             {hasSubmission && (
               <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', background: 'rgba(255, 255, 255, 0.03)', padding: '8px 12px', borderRadius: '8px', borderLeft: '3px solid var(--primary)' }}>
-                <strong>Note:</strong> Uploading a new notebook will replace the existing submission file, clear previous marks, and set the status to <strong>Pending</strong> so it can be re-evaluated.
+                <strong>Note:</strong> Uploading a new file will replace the existing submission{gradeItem.original_filename ? <> (<strong>{gradeItem.original_filename}</strong>)</> : null}, clear previous marks, and set the status to <strong>Pending</strong> so it can be re-evaluated.
               </div>
             )}
 
@@ -176,7 +180,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".ipynb"
+                accept={allowedTypes.join(',')}
                 onChange={handleFileChange}
                 style={{ display: 'none' }}
                 id="teacher-upload-assignment-input"
@@ -189,7 +193,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
                 style={{ padding: '8px 14px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <FileCode size={15} />
-                <span>{selectedFile ? 'Change File' : 'Choose .ipynb File'}</span>
+                <span>{selectedFile ? 'Change File' : `Choose File (${allowedList})`}</span>
               </button>
 
               {selectedFile ? (
@@ -203,7 +207,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
                 </div>
               ) : (
                 <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)', fontStyle: 'italic' }}>
-                  No notebook file selected
+                  No file selected
                 </span>
               )}
 
@@ -249,7 +253,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
 
             {!hasGradedSubmission && (
               <div style={{ padding: '12px 16px', background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.2)', borderRadius: '10px', color: 'var(--text-muted)', fontSize: '0.84rem', lineHeight: '1.5' }}>
-                ℹ️ <strong>No evaluated grade on file.</strong> You can upload a notebook above to set the status to <strong>Pending</strong>, then use <strong>Recheck</strong> in the evaluation table to grade it automatically with the latest rubric.
+                ℹ️ <strong>No evaluated grade on file.</strong> You can upload a file above to set the status to <strong>Pending</strong>, then use <strong>Recheck</strong> in the evaluation table to grade it automatically with the latest rubric.
               </div>
             )}
 
@@ -288,7 +292,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
                 onChange={(e) => setReasoning(e.target.value)}
                 className="form-input"
                 style={{ resize: 'vertical', lineHeight: '1.5' }}
-                placeholder={hasGradedSubmission ? "Explain why this mark was awarded..." : "Available once notebook is evaluated..."}
+                placeholder={hasGradedSubmission ? "Explain why this mark was awarded..." : "Available once the submission is evaluated..."}
                 disabled={!hasGradedSubmission}
                 required={hasGradedSubmission}
               />
@@ -348,7 +352,7 @@ export default function EditGradeModal({ gradeItem, onClose, onSaveSuccess }) {
                 type="submit"
                 className="btn-primary"
                 disabled={saving || uploading || !hasGradedSubmission}
-                title={!hasGradedSubmission ? 'Upload notebook and grade it first before manually modifying marks' : ''}
+                title={!hasGradedSubmission ? 'Upload a file and grade it first before manually modifying marks' : ''}
               >
                 <Save size={16} />
                 {saving ? 'Saving Changes...' : 'Save Grade'}

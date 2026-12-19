@@ -6,6 +6,7 @@ import {
 import { getAssignmentsApi, getMyGradesApi, uploadSubmissionApi } from '../api';
 import Toast from '../components/Toast';
 import LoadingSpinner from '../components/LoadingSpinner';
+import { checkFileType, getAllowedTypes } from '../fileTypes';
 import { ReasoningView } from '../components/trustgrade';
 import { getTrustgradeStatusApi } from '../services/trustgradeApi';
 
@@ -54,9 +55,15 @@ export default function StudentPortal({ currentUser }) {
   }, [myGrades]);
 
   // Handle file selection
-  const handleFileChange = (assignmentId, file) => {
-    if (file && !file.name.endsWith('.ipynb')) {
-      setToast({ message: 'Only Jupyter notebook (.ipynb) files are permitted.', type: 'error' });
+  const handleFileChange = (assignment, event) => {
+    const assignmentId = assignment.id;
+    const file = event.target.files[0];
+    event.target.value = ''; // so picking the same file again is noticed
+    if (!file) return;
+    const typeError = checkFileType(file, getAllowedTypes(assignment));
+    if (typeError) {
+      setToast({ message: typeError, type: 'error' });
+      setSelectedFiles((prev) => ({ ...prev, [assignmentId]: undefined }));
       return;
     }
     setSelectedFiles((prev) => ({ ...prev, [assignmentId]: file }));
@@ -66,7 +73,7 @@ export default function StudentPortal({ currentUser }) {
   const handleUploadSubmit = async (assignmentId) => {
     const file = selectedFiles[assignmentId];
     if (!file) {
-      setToast({ message: 'Please select a .ipynb notebook file to upload.', type: 'warning' });
+      setToast({ message: 'Please select a file to upload.', type: 'warning' });
       return;
     }
 
@@ -74,7 +81,7 @@ export default function StudentPortal({ currentUser }) {
     try {
       await uploadSubmissionApi(assignmentId, file);
       setToast({
-        message: 'Notebook uploaded successfully! It is queued for evaluation after deadline.',
+        message: 'File uploaded successfully! It is queued for evaluation after deadline.',
         type: 'success',
       });
       // Clear file selection and refresh
@@ -138,7 +145,7 @@ export default function StudentPortal({ currentUser }) {
           ML Lab Submissions & Feedback
         </h1>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.94rem', marginTop: '6px' }}>
-          Upload your Jupyter notebooks for evaluation. Feedback and grades are computed after the assignment deadline.
+          Upload your work for evaluation. Feedback and grades are computed after the assignment deadline.
         </p>
       </div>
 
@@ -186,7 +193,10 @@ export default function StudentPortal({ currentUser }) {
             </div>
           ) : (
             assignments.map((assignment) => {
-              const submission = gradeMapByAssignment[assignment.id];
+              // Entries without a submission_id mean nothing was turned in.
+              const entry = gradeMapByAssignment[assignment.id];
+              const submission = entry?.submission_id ? entry : null;
+              const allowedTypes = getAllowedTypes(assignment);
               const pastDeadline = isDeadlinePassed(assignment.deadline);
               const selectedFile = selectedFiles[assignment.id];
               const isUploading = uploadingId === assignment.id;
@@ -310,11 +320,16 @@ export default function StudentPortal({ currentUser }) {
                       </div>
                       <div>
                         <div style={{ fontSize: '0.9rem', fontWeight: '600' }}>
-                          {submission ? 'Update or Replace Submission' : 'Submit Lab Notebook'}
+                          {submission ? 'Update or Replace Submission' : 'Submit Your Work'}
                         </div>
                         <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>
-                          Must be a Jupyter notebook file (<strong>.ipynb</strong>).
+                          Allowed file types: <strong>{allowedTypes.join(', ')}</strong>
                         </div>
+                        {submission?.file_name && (
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px', wordBreak: 'break-all' }}>
+                            Current file: <strong>{submission.file_name}</strong>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -328,12 +343,12 @@ export default function StudentPortal({ currentUser }) {
                         <label className="btn-secondary" style={{ cursor: 'pointer', padding: '8px 14px', fontSize: '0.85rem' }}>
                           <input
                             type="file"
-                            accept=".ipynb"
-                            onChange={(e) => handleFileChange(assignment.id, e.target.files[0])}
+                            accept={allowedTypes.join(',')}
+                            onChange={(e) => handleFileChange(assignment, e)}
                             style={{ display: 'none' }}
                           />
                           <FileText size={14} />
-                          <span>{selectedFile ? selectedFile.name : 'Choose .ipynb File'}</span>
+                          <span>{selectedFile ? selectedFile.name : `Choose File (${allowedTypes.join(', ')})`}</span>
                         </label>
 
                         {selectedFile && (
@@ -343,7 +358,7 @@ export default function StudentPortal({ currentUser }) {
                             className="btn-primary"
                             style={{ padding: '8px 16px', fontSize: '0.85rem' }}
                           >
-                            {isUploading ? 'Uploading...' : 'Submit Notebook'}
+                            {isUploading ? 'Uploading...' : 'Submit File'}
                           </button>
                         )}
                       </div>
@@ -361,7 +376,7 @@ export default function StudentPortal({ currentUser }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {myGrades.length === 0 ? (
             <div className="glass-panel" style={{ padding: '48px', textAlign: 'center', color: 'var(--text-dim)' }}>
-              No submissions or grades recorded yet. Upload a notebook in the Assignments tab.
+              No submissions or grades recorded yet. Upload your work in the Assignments tab.
             </div>
           ) : (
             myGrades.map((gradeItem) => {
