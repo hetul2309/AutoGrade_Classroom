@@ -341,7 +341,7 @@ async def test_upload_invalid_file_extension(api_client, seed_users, test_assign
         headers=auth_headers(alice),
     )
     assert resp.status_code == 400
-    assert "Only Jupyter notebook files (.ipynb) are allowed" in resp.json()["detail"]
+    assert resp.json()["detail"] == "This assignment accepts only: .ipynb"
 
 
 @pytest.mark.asyncio

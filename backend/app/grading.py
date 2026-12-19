@@ -1,7 +1,7 @@
 """
 grading.py
 ----------
-Grades ONE student's preprocessed notebook using the Google Gemini LLM API.
+Grades ONE student's preprocessed submission (notebook or source file) using the Google Gemini LLM API.
 
 Main entry point:
     grade_submission(
@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.similarity import SimilarityFlag
+from app.submission_processing import LANGUAGES
 from app.trustgrade.config import is_trustgrade_enabled
 
 logger = logging.getLogger(__name__)
@@ -114,7 +115,7 @@ class GradeResult:
 _GRADE_TOOL: dict[str, Any] = {
     "name": "submit_grade",
     "description": (
-        "Submit the final grade for a student's notebook submission. "
+        "Submit the final grade for a student's submission. "
         "You MUST call this tool with your grading decision."
     ),
     "input_schema": {
@@ -162,9 +163,22 @@ _GRADE_TOOL: dict[str, Any] = {
 
 # ── Prompt construction ───────────────────────────────────────────────────────
 
+def _describe_submission(file_type: str | None) -> str:
+    """Trusted statement of what is being graded. None means a notebook."""
+    language = LANGUAGES.get(file_type or "")
+    if not language:
+        return (
+            "This is a Jupyter notebook (.ipynb): code and markdown cells, "
+            "with any saved execution output."
+        )
+    return (
+        f"This is a {language} source file ({file_type}). Source files have no execution output: "
+        "grade by reading the code, and do NOT deduct marks for missing output."
+    )
+
 def _build_system_prompt() -> str:
     base = (
-        "You are an expert, concise computer science teaching assistant grading student Jupyter notebooks.\n"
+        "You are an expert, concise computer science teaching assistant grading student programming submissions.\n"
         "Your evaluation must be objective, fair, and direct based solely on the provided rubric.\n\n"
         "CRITICAL RULES:\n"
         "1. KEEP REASONING CONCISE: Provide at most 2 to 3 short sentences or concise bullet points total explaining marks awarded. Do NOT write long or repetitive essays.\n"
@@ -187,6 +201,7 @@ def _build_user_prompt(
     max_marks: float,
     similarity_flag: SimilarityFlag | None,
     plagiarism_policy: str | None = None,
+    file_type: str | None = None,
 ) -> str:
     parts: list[str] = []
 
@@ -203,6 +218,11 @@ def _build_user_prompt(
             f"- Similarity Score: {round(similarity_flag.overall_score * 100, 1)}%\n"
             "- Instruction: You MUST set flagged=true, copy the explanation to flag_reason, and explicitly state in your concise reasoning the matched student's ID and Email."
         )
+    elif file_type in LANGUAGES:
+        parts.append(
+            "## Similarity Check\n"
+            "Similarity checking was not run for this file type. Grade purely on the Academic Marking Rubric. Set flagged=false."
+        )
     else:
         parts.append(
             "## Similarity Check\n"
@@ -217,7 +237,8 @@ def _build_user_prompt(
         except Exception as exc:
             logger.warning("TrustGrade provenance wrapping error (failing safe): %s", exc)
 
-    parts.append("## Student Notebook Submission\n" + clean_content)
+    parts.append("## Submission Type\n" + _describe_submission(file_type))
+    parts.append("## Student Submission\n" + clean_content)
 
     grading_action = (
         "## Grading Action\n"
@@ -247,9 +268,10 @@ def grade_with_gemini(
     # model: str = "gemini-flash-latest",
     model: str = "gemini-3.5-flash-lite",
     api_key: str | None = None,
+    file_type: str | None = None,
 ) -> GradeResult:
     """
-    Grade a single student's preprocessed notebook using Google Gemini's Free API.
+    Grade a single student's preprocessed submission using Google Gemini's Free API.
     Guarantees structured JSON output matching GeminiGradeSchema.
     """
     from google import genai
@@ -269,6 +291,7 @@ def grade_with_gemini(
         max_marks=max_marks,
         similarity_flag=similarity_flag,
         plagiarism_policy=plagiarism_policy,
+        file_type=file_type,
     )
 
     logger.info(
@@ -352,6 +375,7 @@ def grade_with_gemini(
         model=model,
         usage=DummyUsage(),
         similarity_flag=similarity_flag,
+        file_type=file_type,
     )
 
 
@@ -363,6 +387,7 @@ def _grade_with_claude(
     max_marks: float = 100.0,
     model: str = "claude-sonnet-4-5",
     api_key: str | None = None,
+    file_type: str | None = None,
 ) -> GradeResult:
     """
     Grade using Anthropic Claude with tool use.
@@ -382,6 +407,7 @@ def _grade_with_claude(
         notebook_text=notebook_text,
         max_marks=max_marks,
         similarity_flag=similarity_flag,
+        file_type=file_type,
     )
 
     logger.info(
@@ -417,6 +443,7 @@ def _grade_with_claude(
         model=model,
         usage=response.usage,
         similarity_flag=similarity_flag,
+        file_type=file_type,
     )
 
     logger.info(
@@ -438,6 +465,7 @@ def grade_submission(
     model: str | None = None,
     api_key: str | None = None,
     provider: str | None = None,
+    file_type: str | None = None,
 ) -> GradeResult:
     """
     Main grading entry point powered by Google Gemini with multi-model failover.
@@ -470,6 +498,7 @@ def grade_submission(
             max_marks=max_marks,
             model=m,
             api_key=api_key,
+            file_type=file_type,
         )
 
     # Route to Claude
@@ -482,6 +511,7 @@ def grade_submission(
         max_marks=max_marks,
         model=m,
         api_key=api_key,
+        file_type=file_type,
     )
 
 
@@ -512,6 +542,7 @@ def _parse_grade_result(
     model: str,
     usage: Any,
     similarity_flag: SimilarityFlag | None,
+    file_type: str | None = None,
 ) -> GradeResult:
     """
     Validate and coerce the tool call input into a GradeResult.
@@ -540,6 +571,10 @@ def _parse_grade_result(
         )
         flagged = True
         flag_reason = flag_reason or similarity_flag.explanation
+
+    # Similarity is not checked for source files, so the model may not flag them itself.
+    if file_type in LANGUAGES and not similarity_flag:
+        flagged, flag_reason = False, None
 
     # TrustGrade Guardrails (Active only when TRUSTGRADE_ENABLED=True)
     if is_trustgrade_enabled():

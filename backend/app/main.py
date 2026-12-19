@@ -114,6 +114,12 @@ from app.schemas import (
     VerifyOtpRequest,
     parse_file_types,
 )
+from app.uploads import (
+    ValidatedUpload,
+    download_name_and_type,
+    stored_display_name,
+    validate_upload,
+)
 
 
 
@@ -2102,6 +2108,37 @@ async def create_assignment(
     return format_assignment_response(assignment, is_admin=True)
 
 
+# ── Submission Storage ────────────────────────────────────────────────────────
+
+async def store_submission_file(
+    upload: ValidatedUpload, assignment_id: int, student_id: int
+) -> tuple[str, Optional[str], Optional[str]]:
+    """
+    Writes a validated upload to local disk and, if possible, copies it to Cloudinary.
+    Returns (file_path, cloudinary_url, cloudinary_public_id). The Cloudinary copy is
+    optional: when it is unavailable or rejects the file, the last two are None.
+    """
+    upload_dir = Path(settings.UPLOAD_DIR) / f"assignment_{assignment_id}"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    saved_path = upload_dir / f"student_{student_id}_{upload.stored_name}"
+    saved_path.write_bytes(upload.data)
+
+    cloud_res = None
+    try:
+        cloud_res = await upload_file_to_cloudinary(
+            saved_path,
+            folder=f"autograde/submissions/assignment_{assignment_id}",
+            resource_type="raw",
+        )
+    except Exception as err:
+        logger.warning(
+            "Cloudinary upload failed for submission student %d assignment %d: %s",
+            student_id, assignment_id, err,
+        )
+    cloud_res = cloud_res or {}
+    return str(saved_path.resolve()), cloud_res.get("secure_url"), cloud_res.get("public_id")
+
+
 # ── Student Endpoints ─────────────────────────────────────────────────────────
 
 @app.post("/submissions/upload", response_model=SubmissionResponse, tags=["Submissions"])
@@ -2112,17 +2149,10 @@ async def upload_submission(
     current_user: Student = Depends(get_current_user),
 ):
     """
-    Student uploads their .ipynb notebook for an assignment before the deadline.
+    Student uploads their file for an assignment before the deadline.
     Stores the file and creates/updates a submission row with status='pending'.
     """
-    # 1. Validate file format
-    if not file.filename or not file.filename.endswith(".ipynb"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file type. Only Jupyter notebook files (.ipynb) are allowed.",
-        )
-
-    # 2. Check assignment exists and deadline
+    # 1. Check assignment exists and deadline
     assignment = await session.get(Assignment, assignment_id)
     if not assignment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
@@ -2133,6 +2163,9 @@ async def upload_submission(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Assignment deadline passed on {assignment.deadline.isoformat()}.",
         )
+
+    # 2. Validate the file
+    upload = await validate_upload(file, assignment.allowed_file_types)
 
     # 3. Check for existing submission
     sub_stmt = (
@@ -2146,35 +2179,17 @@ async def upload_submission(
     existing_sub = (await session.execute(sub_stmt)).scalar_one_or_none()
 
     # 4. Save file to storage
-    upload_dir = Path(settings.UPLOAD_DIR) / f"assignment_{assignment_id}"
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    clean_filename = Path(file.filename).name
-    saved_path = upload_dir / f"student_{current_user.id}_{clean_filename}"
+    file_path, cloud_url, cloud_pub_id = await store_submission_file(
+        upload, assignment_id, current_user.id
+    )
 
-    with open(saved_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    # Upload notebook to Cloudinary as raw file if configured
-    cloud_url = None
-    cloud_pub_id = None
-    try:
-        cloud_res = await upload_file_to_cloudinary(
-            saved_path,
-            folder=f"autograde/submissions/assignment_{assignment_id}",
-            resource_type="raw",
-        )
-        if cloud_res:
-            cloud_url = cloud_res.get("secure_url")
-            cloud_pub_id = cloud_res.get("public_id")
-    except Exception as err:
-        logger.warning("Cloudinary upload failed for submission student %d assignment %d: %s", current_user.id, assignment_id, err)
-
-    # 5. Persist submission record (allow replacing/resubmitting notebook before deadline)
+    # 5. Persist submission record (allow replacing/resubmitting before deadline)
     if existing_sub:
         if existing_sub.grade:
             await session.delete(existing_sub.grade)
-        existing_sub.file_path = str(saved_path.resolve())
-        existing_sub.cloudinary_url = cloud_url or existing_sub.cloudinary_url
+        existing_sub.file_path = file_path
+        # Never keep the old URL: it points at the file being replaced.
+        existing_sub.cloudinary_url = cloud_url
         existing_sub.cloudinary_public_id = cloud_pub_id or existing_sub.cloudinary_public_id
         existing_sub.submitted_at = now_utc
         existing_sub.status = SubmissionStatus.pending
@@ -2183,7 +2198,7 @@ async def upload_submission(
         submission_obj = Submission(
             assignment_id=assignment_id,
             student_id=current_user.id,
-            file_path=str(saved_path.resolve()),
+            file_path=file_path,
             cloudinary_url=cloud_url,
             cloudinary_public_id=cloud_pub_id,
             submitted_at=now_utc,
@@ -2191,11 +2206,15 @@ async def upload_submission(
         )
         session.add(submission_obj)
 
+    # Set after file_path, which clears the previous name when the path changes.
+    submission_obj.original_filename = upload.original_filename
+    submission_obj.file_type = upload.file_type
+
     await session.commit()
     await session.refresh(submission_obj)
     logger.info(
-        "Student %s (id=%d) submitted/replaced notebook '%s' for assignment id=%d (cloudinary=%s)",
-        current_user.name, current_user.id, clean_filename, assignment_id, bool(submission_obj.cloudinary_url)
+        "Student %s (id=%d) submitted/replaced file '%s' for assignment id=%d (cloudinary=%s)",
+        current_user.name, current_user.id, upload.original_filename, assignment_id, bool(submission_obj.cloudinary_url)
     )
     return submission_obj
 
@@ -2225,12 +2244,10 @@ async def get_my_grades(
     for sub in submissions:
         submitted_ass_ids.add(sub.assignment_id)
         grade = sub.grade
-        fname = Path(sub.file_path).name if sub.file_path else None
-        # Remove internal prefix if formatted like 'assignment_74_202401002_...'
-        if fname and fname.startswith(f"assignment_{sub.assignment_id}_{sub.student_id}_"):
-            fname = fname[len(f"assignment_{sub.assignment_id}_{sub.student_id}_"):]
-        elif fname and fname.startswith(f"student_{sub.student_id}_"):
-            fname = fname[len(f"student_{sub.student_id}_"):]
+        fname = sub.original_filename or (
+            stored_display_name(sub.file_path, sub.assignment_id, sub.student_id)
+            if sub.file_path else None
+        )
 
         is_published = bool(sub.assignment and sub.assignment.results_published)
         views.append(
@@ -2474,7 +2491,7 @@ async def download_single_submission(
     current_user: Student = Depends(get_current_user),
 ):
     """
-    Teacher downloads an individual student's uploaded .ipynb notebook file.
+    Teacher downloads an individual student's submitted file.
     """
     submission = await session.get(Submission, id)
     if not submission:
@@ -2491,25 +2508,15 @@ async def download_single_submission(
     if not local_path or not os.path.exists(local_path):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Notebook submission file not found on disk or remote storage."
+            detail="Submission file not found on disk or remote storage."
         )
 
-    file_p = Path(local_path)
-    clean_name = file_p.name
-    # Clean up name if it has internal prefixes
-    if clean_name.startswith(f"assignment_{submission.assignment_id}_{submission.student_id}_"):
-        clean_name = clean_name[len(f"assignment_{submission.assignment_id}_{submission.student_id}_"):]
-    elif clean_name.startswith(f"student_{submission.student_id}_"):
-        clean_name = clean_name[len(f"student_{submission.student_id}_"):]
-
-    download_filename = f"{submission.student_id}_{clean_name}"
-    if not download_filename.endswith(".ipynb"):
-        download_filename += ".ipynb"
-
+    download_filename, media_type = download_name_and_type(submission)
     return FileResponse(
-        path=str(file_p.resolve()),
-        filename=download_filename,
-        media_type="application/x-ipynb+json",
+        path=str(Path(local_path).resolve()),
+        filename=download_filename,  # sent as Content-Disposition: attachment
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -2520,7 +2527,7 @@ async def download_all_submissions_zip(
     current_user: Student = Depends(get_current_user),
 ):
     """
-    Teacher downloads a ZIP archive containing all uploaded student .ipynb files for this assignment.
+    Teacher downloads a ZIP archive containing all submitted files for this assignment.
     """
     assignment = await session.get(Assignment, id)
     if not assignment:
@@ -2550,26 +2557,21 @@ async def download_all_submissions_zip(
     if not valid_subs:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No uploaded student notebook submissions found for this assignment."
+            detail="No submitted files found for this assignment."
         )
 
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
         for sub, file_p in valid_subs:
-            clean_name = file_p.name
-            if clean_name.startswith(f"assignment_{sub.assignment_id}_{sub.student_id}_"):
-                clean_name = clean_name[len(f"assignment_{sub.assignment_id}_{sub.student_id}_"):]
-            elif clean_name.startswith(f"student_{sub.student_id}_"):
-                clean_name = clean_name[len(f"student_{sub.student_id}_"):]
-
-            in_zip_filename = f"{sub.student_id}_{clean_name}"
-            if not in_zip_filename.endswith(".ipynb"):
-                in_zip_filename += ".ipynb"
+            in_zip_filename, _ = download_name_and_type(sub)
 
             zip_file.write(str(file_p.resolve()), arcname=in_zip_filename)
 
     zip_buffer.seek(0)
-    safe_title = "".join(c for c in assignment.title if c.isalnum() or c in ("-", "_")).strip() or f"assignment_{id}"
+    # HTTP headers must be Latin-1, so only ASCII from the title goes into the name.
+    safe_title = "".join(c for c in assignment.title if c.isascii() and (c.isalnum() or c in ("-", "_")))
+    if not any(c.isalnum() for c in safe_title):
+        safe_title = f"assignment_{id}"
     zip_name = f"{safe_title}_submissions.zip"
 
     return Response(
@@ -2671,19 +2673,12 @@ async def upload_student_submission_by_teacher(
     current_user: Student = Depends(get_current_user),
 ):
     """
-    Teacher/Admin uploads a .ipynb notebook on behalf of a specific student for an assignment
+    Teacher/Admin uploads a file on behalf of a specific student for an assignment
     (e.g., student missed deadline, offline turn-in).
     Bypasses deadline checks, sets status to 'pending', deletes previous grade (if any),
     and returns an AdminGradeItem ready for single Recheck or batch grading.
     """
-    # 1. Validate file format
-    if not file.filename or not file.filename.endswith(".ipynb"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file type. Only Jupyter notebook files (.ipynb) are allowed.",
-        )
-
-    # 2. Check assignment exists and authorization
+    # 1. Check assignment exists and authorization
     assignment = await session.get(Assignment, id)
     if not assignment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
@@ -2697,37 +2692,16 @@ async def upload_student_submission_by_teacher(
     elif current_user.role != UserRole.admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied. Admin role required.")
 
-    # 3. Check student exists
+    # 2. Check student exists
     student = await session.get(Student, student_id)
     if not student:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
 
+    # 3. Validate the file
+    upload = await validate_upload(file, assignment.allowed_file_types)
+
     # 4. Save file to storage
-    upload_dir = Path(settings.UPLOAD_DIR) / f"assignment_{id}"
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    clean_filename = Path(file.filename).name
-    saved_path = upload_dir / f"student_{student_id}_{clean_filename}"
-
-    with open(saved_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    # Upload notebook to Cloudinary as raw file if configured
-    cloud_url = None
-    cloud_pub_id = None
-    try:
-        cloud_res = await upload_file_to_cloudinary(
-            saved_path,
-            folder=f"autograde/submissions/assignment_{id}",
-            resource_type="raw",
-        )
-        if cloud_res:
-            cloud_url = cloud_res.get("secure_url")
-            cloud_pub_id = cloud_res.get("public_id")
-    except Exception as err:
-        logger.warning(
-            "Cloudinary upload failed for teacher submission student %d assignment %d: %s",
-            student_id, id, err
-        )
+    file_path, cloud_url, cloud_pub_id = await store_submission_file(upload, id, student_id)
 
     # 5. Find or create submission record
     now_utc = datetime.now(timezone.utc)
@@ -2744,8 +2718,9 @@ async def upload_student_submission_by_teacher(
     if existing_sub:
         if existing_sub.grade:
             await session.delete(existing_sub.grade)
-        existing_sub.file_path = str(saved_path.resolve())
-        existing_sub.cloudinary_url = cloud_url or existing_sub.cloudinary_url
+        existing_sub.file_path = file_path
+        # Never keep the old URL: it points at the file being replaced.
+        existing_sub.cloudinary_url = cloud_url
         existing_sub.cloudinary_public_id = cloud_pub_id or existing_sub.cloudinary_public_id
         existing_sub.submitted_at = now_utc
         existing_sub.status = SubmissionStatus.pending
@@ -2754,7 +2729,7 @@ async def upload_student_submission_by_teacher(
         submission_obj = Submission(
             assignment_id=id,
             student_id=student_id,
-            file_path=str(saved_path.resolve()),
+            file_path=file_path,
             cloudinary_url=cloud_url,
             cloudinary_public_id=cloud_pub_id,
             submitted_at=now_utc,
@@ -2762,11 +2737,15 @@ async def upload_student_submission_by_teacher(
         )
         session.add(submission_obj)
 
+    # Set after file_path, which clears the previous name when the path changes.
+    submission_obj.original_filename = upload.original_filename
+    submission_obj.file_type = upload.file_type
+
     await session.commit()
     await session.refresh(submission_obj)
     logger.info(
-        "Teacher %s (id=%d) uploaded notebook '%s' for student %s (id=%d) on assignment id=%d (status=pending)",
-        current_user.name, current_user.id, clean_filename, student.name, student_id, id
+        "Teacher %s (id=%d) uploaded file '%s' for student %s (id=%d) on assignment id=%d (status=pending)",
+        current_user.name, current_user.id, upload.original_filename, student.name, student_id, id
     )
 
     return AdminGradeItem(
@@ -2819,23 +2798,23 @@ async def recheck_single_submission(
     elif current_user.role != UserRole.admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
-    # 1. Preprocess notebook
-    from app.notebook_processing import process_notebook
+    # 1. Preprocess the submitted file
     from app.grading import grade_submission
-    from app.similarity import SubmissionText, find_similar_pairs
+    from app.submission_processing import process_submission
 
     path = await ensure_local_file(sub.file_path, sub.cloudinary_url)
     if not path or not path.exists():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Notebook file not found at {sub.file_path}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Submission file not found at {sub.file_path}")
 
-    nb_result = process_notebook(path)
+    processed = await asyncio.to_thread(process_submission, path, sub.file_type)
 
     # 2. Grade with LLM strictly using latest Academic Marking Rubric & LLM Task Prompt
     res = await asyncio.to_thread(
         grade_submission,
         rubric=assignment.rubric_text,
         task_description=assignment.llm_prompt or assignment.description,
-        notebook_text=nb_result.text,
+        notebook_text=processed.text,
+        file_type=processed.file_type,
         similarity_flag=None,
         max_marks=assignment.max_marks,
     )

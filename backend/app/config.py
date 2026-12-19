@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # App
     ENVIRONMENT: str = "development"
     UPLOAD_DIR: str = "./uploads"
+    MAX_UPLOAD_MB_NOTEBOOK: int = 10  # size limit for .ipynb submissions
+    MAX_UPLOAD_MB_SOURCE: int = 1     # size limit for all other submissions
+    MAX_SOURCE_CHARS: int = 60000     # source files are cut to this length before grading
 
     # TrustGrade Feature Flag (Off by default for zero baseline regression)
     TRUSTGRADE_ENABLED: bool = False

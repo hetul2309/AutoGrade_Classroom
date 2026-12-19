@@ -42,9 +42,9 @@ from app.grading import (
     grade_with_gemini,
 )
 from app.models import Assignment, Grade, Student, Submission, SubmissionStatus
-from app.notebook_processing import process_notebook
 from app.similarity import SimilarityFlag, SubmissionText, find_similar_pairs
 from app.storage import ensure_local_file
+from app.submission_processing import NOTEBOOK_TYPE, process_submission, resolve_file_type
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -56,6 +56,7 @@ class SubmissionItem(TypedDict, total=False):
     submission_id: int
     student_id: int
     file_path: str
+    file_type: str
     cleaned_text: Optional[str]
     code_cells: List[tuple[int, str]]
     similarity_flag: Optional[SimilarityFlag]
@@ -134,7 +135,7 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
     1. Loads the assignment from PostgreSQL.
     2. Loads all pending/processing submissions for this assignment.
     3. Marks their status as 'processing' in the database.
-    4. For each submission, reads and cleans the .ipynb file using notebook_processing.
+    4. For each submission, reads the file (notebook or source) using submission_processing.
     5. Extracts cleaned text and code cells for subsequent nodes.
     """
     assignment_id = state["assignment_id"]
@@ -183,23 +184,24 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
             "max_marks": assignment.max_marks,
         }
         rows = [
-            (sub.id, sub.student_id, sub.file_path, getattr(sub, "cloudinary_url", None))
+            (sub.id, sub.student_id, sub.file_path, sub.file_type, getattr(sub, "cloudinary_url", None))
             for sub in db_submissions
         ]
 
         # Mark all as processing and commit NOW, so no DB connection is held
-        # open during the slow file downloads / notebook processing below.
+        # open during the slow file downloads / processing below.
         for sub in db_submissions:
             sub.status = SubmissionStatus.processing
         await session.commit()
 
         submissions_data: List[SubmissionItem] = []
 
-        for sub_id, student_id, file_path, cloud_url in rows:
+        for sub_id, student_id, file_path, file_type, cloud_url in rows:
             item: SubmissionItem = {
                 "submission_id": sub_id,
                 "student_id": student_id,
                 "file_path": file_path,
+                "file_type": resolve_file_type(file_type, file_path),
                 "cleaned_text": None,
                 "code_cells": [],
                 "similarity_flag": None,
@@ -210,21 +212,17 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
 
             path = await ensure_local_file(file_path, cloud_url)
             if not path or not path.exists():
-                err_msg = f"Notebook file not found at path: {file_path}"
+                err_msg = f"Submission file not found at path: {file_path}"
                 logger.warning(err_msg)
                 item["error"] = err_msg
             else:
                 try:
                     # Run in a thread so the server stays responsive
-                    nb_result = await asyncio.to_thread(process_notebook, path)
-                    item["cleaned_text"] = nb_result.text
-                    item["code_cells"] = [
-                        (c.index, c.source)
-                        for c in nb_result.processed_cells
-                        if c.cell_type == "code"
-                    ]
+                    processed = await asyncio.to_thread(process_submission, path, item["file_type"])
+                    item["cleaned_text"] = processed.text
+                    item["code_cells"] = processed.code_cells
                 except Exception as exc:
-                    err_msg = f"Failed to preprocess notebook {path.name}: {exc}"
+                    err_msg = f"Failed to preprocess submission {path.name}: {exc}"
                     logger.warning(err_msg)
                     item["error"] = err_msg
 
@@ -254,14 +252,26 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
 
 async def similarity_check_node(state: PipelineState) -> Dict[str, Any]:
     """
-    Runs similarity detection once across ALL submissions for this assignment.
+    Runs similarity detection once across all .ipynb submissions for this assignment.
     Attaches similarity flags to the corresponding submissions.
+    Other file types are not compared yet, so they can never get a copy flag.
     """
     submissions = state.get("submissions", [])
     if not submissions:
         return {"submissions": []}
 
-    # Extract submissions that have valid code cells
+    skipped = [
+        sub["submission_id"]
+        for sub in submissions
+        if resolve_file_type(sub.get("file_type"), sub.get("file_path", "")) != NOTEBOOK_TYPE
+    ]
+    if skipped:
+        logger.info(
+            "Similarity check skipped for %d non-notebook submission(s): ids=%s",
+            len(skipped), skipped,
+        )
+
+    # Extract notebook submissions that have valid code cells
     valid_subs = [
         SubmissionText(
             student_id=sub["student_id"],
@@ -270,6 +280,7 @@ async def similarity_check_node(state: PipelineState) -> Dict[str, Any]:
         )
         for sub in submissions
         if sub.get("cleaned_text") and not sub.get("error") and sub.get("code_cells")
+        and sub["submission_id"] not in skipped
     ]
 
     # Need at least 2 submissions to compare
@@ -370,6 +381,7 @@ async def build_grading_requests_node(state: PipelineState) -> Dict[str, Any]:
             notebook_text=sub["cleaned_text"],
             max_marks=max_marks,
             similarity_flag=sub.get("similarity_flag"),
+            file_type=sub.get("file_type"),
         )
 
         request_payload = {
@@ -447,6 +459,7 @@ async def submit_batch_node(state: PipelineState) -> Dict[str, Any]:
                     task_description=task_desc,
                     notebook_text=sub["cleaned_text"],
                     similarity_flag=sub.get("similarity_flag"),
+                    file_type=sub.get("file_type"),
                     plagiarism_policy=plag_policy,
                     max_marks=max_marks,
                     model=gemini_model,
@@ -656,6 +669,7 @@ async def parse_results_node(state: PipelineState) -> Dict[str, Any]:
                         model=model,
                         usage=usage,
                         similarity_flag=sub.get("similarity_flag"),
+                        file_type=sub.get("file_type"),
                     )
                     sub["grade_result"] = grade_res
                 except Exception as exc:

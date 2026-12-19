@@ -11,7 +11,9 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 ### 1. Classroom & Assignment Management
 * **Google Classroom-Style Hub:** Create classes, generate unique class codes, invite co-teachers, and manage enrolled students.
 * **Student Self-Enrollment:** Students can join any class instantly using its class code.
-* **Allowed File Types (backend only so far):** Each assignment stores which extensions it accepts (`.ipynb`, `.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`; default `.ipynb`), settable through the assignment create and update APIs. Uploads and grading still accept only `.ipynb`.
+* **Allowed File Types (backend only so far):** Each assignment stores which extensions it accepts (`.ipynb`, `.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`; default `.ipynb`), settable through the assignment create and update APIs. Uploads, downloads and grading work for all of these types (see below); the web UI still offers only `.ipynb`.
+* **Submission Uploads & Downloads:** Both upload APIs (student, and teacher on behalf of a student) check the extension (case-insensitive) against the assignment's types and reject empty files, files containing null bytes, and `.ipynb` files that are not valid JSON. Size limits are `MAX_UPLOAD_MB_NOTEBOOK` (default 10) for `.ipynb` and `MAX_UPLOAD_MB_SOURCE` (default 1) for everything else. Source files need not be UTF-8. Single and ZIP downloads keep the original filename and extension; `.html` and `.js` are always sent as `text/plain` attachments. The Cloudinary copy is optional: if it fails, the file is kept on local disk only, which on hosts with temporary disks means it is lost at the next redeploy.
+* **ZIP Filename:** The ZIP is named from the ASCII letters and digits of the assignment title, or `assignment_<id>` when it has none (for example a Hindi title).
 * **Rich Assignments:** Publish assignments with lab handout attachments (PDFs/docs), submission deadlines, private LLM prompts, academic marking rubrics, and custom cheating/plagiarism policies.
 * **Assignment Deletion & Management:** Teachers and co-teachers can safely delete assignments with interactive confirmation dialogs, automatically cascading the removal of all student notebook submissions, evaluations, and uploaded cloud/local files.
 * **Handout Storage:** Automated Cloudinary cloud storage integration with local storage fallback.
@@ -22,9 +24,12 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 * **Rate-Limit Pacing & Rotation:** Automatic request pacing (15 RPM) and multi-key fallback handling to maximize throughput within free-tier quotas.
 * **Token-Efficient Preprocessor:** Cleans ANSI codes, strips excessive outputs, and truncates large payloads before prompt injection (~43%+ token savings).
 * **LangGraph Orchestration:** 7-node grading pipeline that coordinates preprocessing, plagiarism scanning, LLM evaluation, and database persistence.
+* **Source File Grading:** A `.py`, `.java`, `.cpp`, `.c`, `.js` or `.html` submission is read as a single code cell (UTF-8, falling back to Latin-1) and cut to `MAX_SOURCE_CHARS` characters (default 60000), with a notice in the prompt when cut. The prompt names the language and tells the model there is no execution output to expect. Batch grading (which can mix these with notebooks) and single "Recheck" both handle them.
 * **Strict Teacher Control:** **No unauthorized automatic grading.** Grading is strictly manual—it only runs when an instructor clicks **"Grade Pending"** or **"Recheck All"**.
 
 ### 3. Dual-Engine Plagiarism Detection
+**Currently `.ipynb` only.** Source file submissions are not compared with each other and can never receive a copy flag.
+
 * **AST Structural Analysis:** Compares Abstract Syntax Trees across student code to catch renamed variables, altered comments, and reordered operations.
 * **Token N-Gram Jaccard Similarity:** Detects lexical copying and logic replication across notebook cells.
 * **Similarity Inspector:** Visual breakdown of flagged pairs with matched code cell side-by-side inspection for manual TA review.
@@ -79,6 +84,8 @@ Notebook_Grading_System/
 │   │   ├── grading.py            # Google Gemini LLM grading engine
 │   │   ├── pipeline.py           # LangGraph evaluation pipeline
 │   │   ├── similarity.py         # AST & N-gram plagiarism detection
+│   │   ├── submission_processing.py # Picks the reader for each file type
+│   │   ├── uploads.py            # Upload validation & download names
 │   │   ├── notebook_processing.py# Token-efficient notebook preprocessing
 │   │   ├── email_service.py      # Notification service (SMTP / Resend / Brevo)
 │   │   └── main.py               # FastAPI application routes and handlers
@@ -141,6 +148,11 @@ CLOUDINARY_API_SECRET=your_cloudinary_secret
 # ── App Settings ─────────────────────────────────────────────────────────────
 ENVIRONMENT=development
 UPLOAD_DIR=./uploads
+# Submission size limits in MB (.ipynb, and all other file types)
+MAX_UPLOAD_MB_NOTEBOOK=10
+MAX_UPLOAD_MB_SOURCE=1
+# Characters of a source file sent to the grader
+MAX_SOURCE_CHARS=60000
 ```
 
 > **How to get a Free Gemini API Key:**
@@ -235,8 +247,8 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
                          │
                          ▼
 4. LangGraph Pipeline executes:
-   ├── Code preprocessor cleans notebook payloads
-   ├── AST + N-gram plagiarism scanner compares submissions
+   ├── Preprocessor cleans notebooks and reads source files
+   ├── AST + N-gram plagiarism scanner compares notebook submissions
    └── Gemini LLM evaluates code against the custom rubric
                          │
                          ▼

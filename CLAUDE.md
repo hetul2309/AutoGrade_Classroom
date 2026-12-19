@@ -9,15 +9,19 @@
   the app and Alembic get their URLs from different places.
 - Never read or print `.env`.
 
-## Status (2026-12-19)
-- Stage 1 (database and schemas) is done, not yet committed or applied to any real database.
+## Status (2026-12-20)
+- Stage 1 (database and schemas) is done and committed, but not applied to any real database.
+- Stage 2 (upload validation and downloads) and Stage 3 (grading every file type) are done,
+  not yet committed.
 - Still to do by the user: stamp and upgrade Neon and the local dev database (see README).
-- Next stages: upload endpoints, pipeline, similarity, frontend.
+- Left: Stage 4 onwards, including the frontend (still offers only `.ipynb`) and similarity
+  for source files (Stage 5).
 
 ## For the next stage
-- Upload endpoints don't set `original_filename` or `file_type` yet, and don't enforce
-  `allowed_file_types`. Set `original_filename` after `file_path`, which clears it.
+- Similarity runs only for `.ipynb`. Until Stage 5, `_parse_grade_result` also clears any
+  flag the model sets on a source file; revisit both together.
+- TrustGrade was left untouched: its prompt text still says "notebook".
 - Already failing before Stage 1: `test_student_blocked_from_admin_endpoints` and
   `test_renamed_variable_plagiarism_caught`.
-- Blank the Gemini, Cloudinary and email variables when running tests, so nothing
+- Blank the Gemini, Anthropic, Cloudinary and email variables when running tests, so nothing
   external is called.
