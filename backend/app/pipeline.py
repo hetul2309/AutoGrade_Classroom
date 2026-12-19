@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TypedDict
@@ -42,7 +42,13 @@ from app.grading import (
     grade_with_gemini,
 )
 from app.models import Assignment, Grade, Student, Submission, SubmissionStatus
-from app.similarity import SimilarityFlag, SubmissionText, find_similar_pairs
+from app.similarity import (
+    SOURCE_TYPES,
+    SimilarityFlag,
+    SubmissionText,
+    find_similar_pairs,
+    find_similar_source_pairs,
+)
 from app.storage import ensure_local_file
 from app.submission_processing import NOTEBOOK_TYPE, process_submission, resolve_file_type
 
@@ -252,51 +258,61 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
 
 async def similarity_check_node(state: PipelineState) -> Dict[str, Any]:
     """
-    Runs similarity detection once across all .ipynb submissions for this assignment.
-    Attaches similarity flags to the corresponding submissions.
-    Other file types are not compared yet, so they can never get a copy flag.
+    Runs similarity detection once across the submissions for this assignment,
+    comparing only files of the same type. Attaches similarity flags to the
+    corresponding submissions. Notebook flags affect grading; source file flags
+    are advisory. .html files are never compared.
     """
     submissions = state.get("submissions", [])
     if not submissions:
         return {"submissions": []}
 
-    skipped = [
-        sub["submission_id"]
-        for sub in submissions
-        if resolve_file_type(sub.get("file_type"), sub.get("file_path", "")) != NOTEBOOK_TYPE
-    ]
+    # Group the comparable submissions by file type
+    groups: Dict[str, List[SubmissionText]] = {}
+    skipped: List[int] = []
+    for sub in submissions:
+        file_type = resolve_file_type(sub.get("file_type"), sub.get("file_path", ""))
+        if file_type != NOTEBOOK_TYPE and file_type not in SOURCE_TYPES:
+            skipped.append(sub["submission_id"])
+            continue
+        if sub.get("cleaned_text") and not sub.get("error") and sub.get("code_cells"):
+            groups.setdefault(file_type, []).append(
+                SubmissionText(
+                    student_id=sub["student_id"],
+                    submission_id=sub["submission_id"],
+                    code_cells=sub["code_cells"],
+                )
+            )
     if skipped:
         logger.info(
-            "Similarity check skipped for %d non-notebook submission(s): ids=%s",
-            len(skipped), skipped,
+            "Similarity check does not cover %d submission(s): ids=%s", len(skipped), skipped
         )
 
-    # Extract notebook submissions that have valid code cells
-    valid_subs = [
-        SubmissionText(
-            student_id=sub["student_id"],
-            submission_id=sub["submission_id"],
-            code_cells=sub.get("code_cells", []),
-        )
-        for sub in submissions
-        if sub.get("cleaned_text") and not sub.get("error") and sub.get("code_cells")
-        and sub["submission_id"] not in skipped
-    ]
-
-    # Need at least 2 submissions to compare
-    if len(valid_subs) < 2:
-        logger.info("Fewer than 2 submissions with valid code cells. Skipping similarity check.")
+    # Need at least 2 submissions of a type to compare
+    groups = {file_type: group for file_type, group in groups.items() if len(group) >= 2}
+    if not groups:
+        logger.info("No file type has 2 comparable submissions. Skipping similarity check.")
         return {"submissions": submissions}
 
-    logger.info("Running similarity detection across %d submissions...", len(valid_subs))
-    # Run in a thread so the server stays responsive during the heavy comparison
-    flags = await asyncio.to_thread(find_similar_pairs, valid_subs, threshold=0.75)
+    flags: List[SimilarityFlag] = []
+    for file_type, group in groups.items():
+        logger.info("Running similarity detection across %d %s submissions...", len(group), file_type)
+        # Run in a thread so the server stays responsive during the heavy comparison
+        if file_type == NOTEBOOK_TYPE:
+            flags += await asyncio.to_thread(find_similar_pairs, group, threshold=0.75)
+        else:
+            flags += await asyncio.to_thread(
+                find_similar_source_pairs,
+                group,
+                file_type,
+                threshold=settings.SIMILARITY_THRESHOLD_SOURCE,
+            )
     logger.info("Similarity check found %d flagged pair(s)", len(flags))
 
     # Look up student details for rich flag explanations
     student_info_map = {}
     async with AsyncSessionLocal() as session:
-        for s in valid_subs:
+        for s in (s for group in groups.values() for s in group):
             st = await session.get(Student, s.student_id)
             if st:
                 student_info_map[s.student_id] = {"name": st.name, "email": st.email}
@@ -307,33 +323,21 @@ async def similarity_check_node(state: PipelineState) -> Dict[str, Any]:
         stu_a = student_info_map.get(flag.student_id_a, {"name": "Student A", "email": f"{flag.student_id_a}@dau.ac.in"})
         stu_b = student_info_map.get(flag.student_id_b, {"name": "Student B", "email": f"{flag.student_id_b}@dau.ac.in"})
 
-        expl_for_a = (
-            f"Code match of {flag.overall_score * 100:.1f}% detected with Student ID {flag.student_id_b} "
-            f"({stu_b['name']}, {stu_b['email']}) across {len(flag.matched_cells)} cell(s)."
-        )
-        flag_a = SimilarityFlag(
-            student_id_a=flag.student_id_a,
-            student_id_b=flag.student_id_b,
-            submission_id_a=flag.submission_id_a,
-            submission_id_b=flag.submission_id_b,
-            overall_score=flag.overall_score,
-            matched_cells=flag.matched_cells,
-            explanation=expl_for_a,
-        )
+        def explain(partner_id: int, partner: Dict[str, str]) -> str:
+            match = f"{flag.overall_score * 100:.1f}%"
+            if flag.advisory:
+                return (
+                    f"Possible copy, please review (marks not changed): {match} similar to "
+                    f"the submission of {partner['name']} ({partner['email']}, "
+                    f"Student ID {partner_id})."
+                )
+            return (
+                f"Code match of {match} detected with Student ID {partner_id} "
+                f"({partner['name']}, {partner['email']}) across {len(flag.matched_cells)} cell(s)."
+            )
 
-        expl_for_b = (
-            f"Code match of {flag.overall_score * 100:.1f}% detected with Student ID {flag.student_id_a} "
-            f"({stu_a['name']}, {stu_a['email']}) across {len(flag.matched_cells)} cell(s)."
-        )
-        flag_b = SimilarityFlag(
-            student_id_a=flag.student_id_a,
-            student_id_b=flag.student_id_b,
-            submission_id_a=flag.submission_id_a,
-            submission_id_b=flag.submission_id_b,
-            overall_score=flag.overall_score,
-            matched_cells=flag.matched_cells,
-            explanation=expl_for_b,
-        )
+        flag_a = replace(flag, explanation=explain(flag.student_id_b, stu_b))
+        flag_b = replace(flag, explanation=explain(flag.student_id_a, stu_a))
 
         if flag.submission_id_a not in flag_map or flag.overall_score > flag_map[flag.submission_id_a].overall_score:
             flag_map[flag.submission_id_a] = flag_a

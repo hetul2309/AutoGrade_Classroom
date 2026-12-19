@@ -36,9 +36,15 @@ from __future__ import annotations
 
 import ast
 import io
+import logging
 import tokenize
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+
+from app.source_tokenizer import SUPPORTED_TYPES, tokenize_source
+
+
+logger = logging.getLogger(__name__)
 
 
 # ── Public data types ─────────────────────────────────────────────────────────
@@ -92,6 +98,7 @@ class SimilarityFlag:
     overall_score: float          # weighted average of matched-cell scores
     matched_cells: list[CellMatch]
     explanation: str              # human-readable summary for admin portal
+    advisory: bool = False        # True: for teacher review only, never affects marks
 
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
@@ -377,6 +384,79 @@ def find_similar_pairs(
                 flags.append(flag)
 
     # Sort highest similarity first
+    flags.sort(key=lambda f: f.overall_score, reverse=True)
+    return flags
+
+
+# ── Source files (.py, .java, .cpp, .c, .js) ─────────────────────────────────
+
+SOURCE_TYPES = SUPPORTED_TYPES | {".py"}
+
+# Files with fewer normalized tokens than this are mostly boilerplate
+MIN_SOURCE_TOKENS = 40
+
+
+def _source_shingles(source: str, file_type: str) -> list[frozenset] | None:
+    """
+    One shingle set per scoring method, or None if the file is too small to
+    compare or cannot be processed.
+    """
+    try:
+        if file_type == ".py":
+            tokens, token_shingles, _, ast_shingles = _get_cell_features(source)
+            features = [token_shingles, ast_shingles]
+        else:
+            tokens = tokenize_source(source, file_type)
+            features = [_ngram_shingles(tokens, n=3)]
+    except Exception as exc:
+        logger.warning("Could not tokenize a %s file, leaving it out: %s", file_type, exc)
+        return None
+    return features if len(tokens) >= MIN_SOURCE_TOKENS else None
+
+
+def find_similar_source_pairs(
+    submissions: list[SubmissionText],
+    file_type: str,
+    threshold: float = 0.85,
+) -> list[SimilarityFlag]:
+    """
+    Compare whole source files of ONE file type. Each submission holds its file
+    as a single code cell. Python files are scored like a notebook cell (tokens
+    and AST), the other languages on their normalized tokens.
+
+    The returned flags are advisory. Unsupported types (.html) return nothing.
+    """
+    if file_type not in SOURCE_TYPES:
+        return []
+
+    _cell_cache.clear()
+    features = []
+    for sub in submissions:
+        shingles = _source_shingles("\n".join(src for _, src in sub.code_cells), file_type)
+        if shingles:
+            features.append((sub, shingles))
+
+    flags: list[SimilarityFlag] = []
+    for i, (sub_a, features_a) in enumerate(features):
+        for sub_b, features_b in features[i + 1:]:
+            scores = [_ngram_similarity(a, b) for a, b in zip(features_a, features_b)]
+            score = round(max(scores), 4)
+            if score < threshold:
+                continue
+            flags.append(SimilarityFlag(
+                student_id_a=sub_a.student_id,
+                student_id_b=sub_b.student_id,
+                submission_id_a=sub_a.submission_id,
+                submission_id_b=sub_b.submission_id,
+                overall_score=score,
+                matched_cells=[CellMatch(1, 1, round(scores[0], 4), round(scores[-1], 4), score)],
+                explanation=(
+                    f"Submissions {sub_a.submission_id} and {sub_b.submission_id} "
+                    f"are {score * 100:.1f}% similar."
+                ),
+                advisory=True,
+            ))
+
     flags.sort(key=lambda f: f.overall_score, reverse=True)
     return flags
 

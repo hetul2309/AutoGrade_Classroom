@@ -17,9 +17,11 @@ Design notes
 ------------
 - Uses structured output schema to guarantee structured JSON output.
   The model produces a schema whose fields match GradeResult exactly.
-- The similarity flag is passed as context in the prompt.
+- A notebook similarity flag is passed as context in the prompt.
   The model does NOT detect plagiarism itself — it only incorporates a
   pre-computed flag into the flagged/flag_reason fields.
+- A source file similarity flag is advisory: it never reaches the prompt and
+  is written to flagged/flag_reason after the model has graded.
 - All errors are re-raised as typed exceptions (GradingError subclasses)
   so the pipeline can handle them cleanly per-submission.
 """
@@ -211,17 +213,19 @@ def _build_user_prompt(
     if plagiarism_policy and plagiarism_policy.strip():
         parts.append("## Academic Integrity & Cheating Policy\n" + plagiarism_policy.strip())
 
-    if similarity_flag:
+    if file_type in LANGUAGES:
+        # Source file flags are advisory: the model must not learn about them,
+        # so this section is the same whether or not one was raised.
+        parts.append(
+            "## Similarity Check\n"
+            "Similarity is reviewed separately by the teacher. Grade purely on the Academic Marking Rubric. Set flagged=false."
+        )
+    elif similarity_flag:
         parts.append(
             "## ⚠️ PLAGIARISM / COPY CASE DETECTED (Similarity Flag: Pre-computed AST & Token Match)\n"
             f"- Details: {similarity_flag.explanation}\n"
             f"- Similarity Score: {round(similarity_flag.overall_score * 100, 1)}%\n"
             "- Instruction: You MUST set flagged=true, copy the explanation to flag_reason, and explicitly state in your concise reasoning the matched student's ID and Email."
-        )
-    elif file_type in LANGUAGES:
-        parts.append(
-            "## Similarity Check\n"
-            "Similarity checking was not run for this file type. Grade purely on the Academic Marking Rubric. Set flagged=false."
         )
     else:
         parts.append(
@@ -564,6 +568,13 @@ def _parse_grade_result(
     # Clamp marks to valid range
     marks = max(0.0, min(marks, max_marks))
 
+    # Source files: the model grades as if there were no flag, and the flag is
+    # set from the similarity check alone once grading is done (see the end).
+    advisory_flag = None
+    if file_type in LANGUAGES:
+        advisory_flag, similarity_flag = similarity_flag, None
+        flagged, flag_reason = False, None
+
     # Safety: if a flag was passed but the model forgot to set it, enforce it
     if similarity_flag and not flagged:
         logger.warning(
@@ -571,10 +582,6 @@ def _parse_grade_result(
         )
         flagged = True
         flag_reason = flag_reason or similarity_flag.explanation
-
-    # Similarity is not checked for source files, so the model may not flag them itself.
-    if file_type in LANGUAGES and not similarity_flag:
-        flagged, flag_reason = False, None
 
     # TrustGrade Guardrails (Active only when TRUSTGRADE_ENABLED=True)
     if is_trustgrade_enabled():
@@ -605,6 +612,9 @@ def _parse_grade_result(
                     reasoning += f"\n\n💡 What would raise this grade: {hint}"
         except Exception as exc:
             logger.warning("TrustGrade output validator error (failing safe): %s", exc)
+
+    if advisory_flag:
+        flagged, flag_reason = True, advisory_flag.explanation
 
     return GradeResult(
         marks=marks,

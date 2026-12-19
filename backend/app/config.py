@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB_SOURCE: int = 1     # size limit for all other submissions
     MAX_SOURCE_CHARS: int = 60000     # source files are cut to this length before grading
 
+    # Copy detection: source files at or above this score are flagged for review
+    SIMILARITY_THRESHOLD_SOURCE: float = 0.85
+
     # TrustGrade Feature Flag (Off by default for zero baseline regression)
     TRUSTGRADE_ENABLED: bool = False
 

@@ -4,7 +4,6 @@ The LLM is always mocked. Like test_api.py, the database tests write to the
 database named by DATABASE_URL.
 """
 
-import logging
 import shutil
 import uuid
 from datetime import datetime, timezone
@@ -24,7 +23,7 @@ from app.grading import GradeResult, _build_system_prompt, _build_user_prompt, _
 from app.main import app
 from app.models import Assignment, Grade, Student, Submission, SubmissionStatus, UserRole
 from app.notebook_processing import process_notebook
-from app.pipeline import run_grading_pipeline, similarity_check_node
+from app.pipeline import run_grading_pipeline
 from app.submission_processing import process_submission, resolve_file_type
 
 NOTEBOOK = Path(__file__).parent / "fixtures" / "lab1_normal.ipynb"
@@ -124,7 +123,7 @@ def test_prompt_for_source_file():
     assert "Java source file" in prompt
     assert "no execution output" in prompt
     assert "do NOT deduct marks for missing output" in prompt
-    assert "Similarity checking was not run" in prompt
+    assert "reviewed separately by the teacher" in prompt
     assert "notebook" not in prompt.lower()
 
 
@@ -221,19 +220,18 @@ def mock_batch_client():
     return client
 
 
-async def test_mixed_batch_through_pipeline(world, tmp_path, caplog):
+async def test_mixed_batch_through_pipeline(world, tmp_path):
     _, students, assignment = world
     py_a = tmp_path / "a.py"
     py_a.write_text(PY_SOURCE)
     py_b = tmp_path / "b.py"
-    py_b.write_text(PY_SOURCE)  # identical, but source files are not compared
+    py_b.write_text(PY_SOURCE)  # identical, so both get an advisory flag
     notebook_id = await add_submission(assignment, students[0], NOTEBOOK, ".ipynb")
     a_id = await add_submission(assignment, students[1], py_a, ".py")
     b_id = await add_submission(assignment, students[2], py_b, None)  # old-style row
 
     client = mock_batch_client()
-    with caplog.at_level(logging.INFO, logger="app.pipeline"):
-        state = await run_grading_pipeline(assignment.id, client=client, poll_interval_seconds=0)
+    state = await run_grading_pipeline(assignment.id, client=client, poll_interval_seconds=0)
 
     assert state["completed"], state.get("errors")
     assert "Jupyter notebook" in client.prompts[str(notebook_id)]
@@ -241,43 +239,23 @@ async def test_mixed_batch_through_pipeline(world, tmp_path, caplog):
     for sid in (a_id, b_id):
         assert "Python source file" in client.prompts[str(sid)]
         assert "def bubble_sort" in client.prompts[str(sid)]
-    assert "Similarity check skipped for 2 non-notebook submission(s)" in caplog.text
-    assert not any(s.get("similarity_flag") for s in state["submissions"])
+    # Neither partner appears in the other's prompt
+    for sid, partner in ((a_id, students[2]), (b_id, students[1])):
+        assert partner.email not in client.prompts[str(sid)]
+        assert "PLAGIARISM" not in client.prompts[str(sid)]
 
     async with AsyncSessionLocal() as session:
-        for sid in (notebook_id, a_id, b_id):
-            assert (await session.get(Submission, sid)).status == SubmissionStatus.graded
+        for sid, partner in ((notebook_id, None), (a_id, students[2]), (b_id, students[1])):
+            status = SubmissionStatus.flagged if partner else SubmissionStatus.graded
+            assert (await session.get(Submission, sid)).status == status
             grade = (await session.execute(
                 select(Grade).where(Grade.submission_id == sid))).scalar_one()
-            assert (grade.marks, grade.flagged) == (80.0, False)
-
-
-def similarity_item(student, sub_id, file_type):
-    return {
-        "submission_id": sub_id, "student_id": student, "file_path": f"main{file_type}",
-        "file_type": file_type, "cleaned_text": PY_SOURCE, "code_cells": [(1, PY_SOURCE)],
-        "similarity_flag": None,
-    }
-
-
-@pytest.mark.parametrize("file_type, flagged", [
-    (".ipynb", True), (".py", False), (".java", False), (".c", False),
-])
-async def test_similarity_only_for_notebooks(file_type, flagged):
-    subs = [similarity_item(-1, 1, file_type), similarity_item(-2, 2, file_type)]
-    result = await similarity_check_node({"submissions": subs})
-    assert [bool(s["similarity_flag"]) for s in result["submissions"]] == [flagged, flagged]
-    await engine.dispose()
-
-
-async def test_similarity_in_a_mixed_batch_flags_only_the_notebooks():
-    subs = [
-        similarity_item(-1, 1, ".ipynb"), similarity_item(-2, 2, ".ipynb"),
-        similarity_item(-3, 3, ".py"),
-    ]
-    result = await similarity_check_node({"submissions": subs})
-    assert [bool(s["similarity_flag"]) for s in result["submissions"]] == [True, True, False]
-    await engine.dispose()
+            assert (grade.marks, grade.flagged) == (80.0, bool(partner))
+            if partner:
+                assert "100.0% similar" in grade.flag_reason
+                assert partner.email in grade.flag_reason
+            else:
+                assert grade.flag_reason is None
 
 
 async def api(method, url, user):

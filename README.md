@@ -28,9 +28,23 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 * **Strict Teacher Control:** **No unauthorized automatic grading.** Grading is strictly manual—it only runs when an instructor clicks **"Grade Pending"** or **"Recheck All"**.
 
 ### 3. Dual-Engine Plagiarism Detection
-**Currently `.ipynb` only.** Source file submissions are not compared with each other and can never receive a copy flag.
+Only submissions of the **same file type** within one assignment are compared. `.html` files are never compared. No LLM is involved in detection.
 
-* **AST Structural Analysis:** Compares Abstract Syntax Trees across student code to catch renamed variables, altered comments, and reordered operations.
+| Files | How they are compared | Threshold | Effect of a flag |
+|---|---|---|---|
+| `.ipynb` | Cell by cell: token and AST n-grams | 0.75 | Partner details go into the grading prompt and copy cases are awarded 0 |
+| `.py` | Whole file as one cell: token and AST n-grams | `SIMILARITY_THRESHOLD_SOURCE` (0.85) | Advisory |
+| `.java`, `.cpp`, `.c`, `.js` | Whole file: n-grams of normalized tokens (comments and C/C++ preprocessor lines dropped, literals and identifiers replaced; keywords and common standard names kept) | `SIMILARITY_THRESHOLD_SOURCE` (0.85) | Advisory |
+
+**Advisory flags** mark the submission as flagged and name the partner student and percentage in the flag reason, for the teacher to review. Marks are not changed, and the grading model is told nothing about the match. The model cannot flag a source file on its own. Source files with fewer than 40 normalized tokens are not compared.
+
+Limits to keep in mind:
+* A batch run compares only the submissions it is grading (pending or errored). A late upload is not compared with already graded work; use **"Recheck All"** for that.
+* Single **"Recheck"** does not run similarity, so it clears an existing flag.
+* A shared starter template that makes up most of each file can still push two different solutions over the threshold.
+
+
+* **AST Structural Analysis (Python):** Compares Abstract Syntax Trees across student code to catch renamed variables, altered comments, and reordered operations.
 * **Token N-Gram Jaccard Similarity:** Detects lexical copying and logic replication across notebook cells.
 * **Similarity Inspector:** Visual breakdown of flagged pairs with matched code cell side-by-side inspection for manual TA review.
 
@@ -84,6 +98,7 @@ Notebook_Grading_System/
 │   │   ├── grading.py            # Google Gemini LLM grading engine
 │   │   ├── pipeline.py           # LangGraph evaluation pipeline
 │   │   ├── similarity.py         # AST & N-gram plagiarism detection
+│   │   ├── source_tokenizer.py   # Java, C++, C & JavaScript tokens for similarity
 │   │   ├── submission_processing.py # Picks the reader for each file type
 │   │   ├── uploads.py            # Upload validation & download names
 │   │   ├── notebook_processing.py# Token-efficient notebook preprocessing
@@ -154,6 +169,8 @@ MAX_UPLOAD_MB_NOTEBOOK=10
 MAX_UPLOAD_MB_SOURCE=1
 # Characters of a source file sent to the grader
 MAX_SOURCE_CHARS=60000
+# Copy detection threshold (0-1) for source files; flags are advisory
+SIMILARITY_THRESHOLD_SOURCE=0.85
 ```
 
 > **How to get a Free Gemini API Key:**
@@ -249,7 +266,7 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
                          ▼
 4. LangGraph Pipeline executes:
    ├── Preprocessor cleans notebooks and reads source files
-   ├── AST + N-gram plagiarism scanner compares notebook submissions
+   ├── AST + N-gram plagiarism scanner compares submissions of the same file type
    └── Gemini LLM evaluates code against the custom rubric
                          │
                          ▼
