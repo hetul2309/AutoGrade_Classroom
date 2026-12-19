@@ -112,6 +112,7 @@ from app.schemas import (
     UpdateProfileRequest,
     UserResponse,
     VerifyOtpRequest,
+    parse_file_types,
 )
 
 
@@ -677,7 +678,16 @@ def format_assignment_response(a: Assignment, is_admin: bool = True) -> Assignme
         has_attachment=has_att,
         cloudinary_url=a.cloudinary_url,
         created_at=a.created_at,
+        allowed_file_types=a.allowed_file_types,
     )
+
+
+def parse_file_types_or_422(value) -> str:
+    """Validates allowed_file_types from a request and returns the stored form."""
+    try:
+        return ",".join(parse_file_types(value))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 
@@ -1026,6 +1036,7 @@ async def create_class_assignment(
     plagiarism_policy: Optional[str] = Form(None),
     max_marks: float = Form(100.0),
     deadline: str = Form(...),
+    allowed_file_types: Optional[str] = Form(None),
     attachment: Optional[UploadFile] = File(None),
     session: AsyncSession = Depends(get_db),
     current_user: Student = Depends(get_current_user),
@@ -1051,7 +1062,12 @@ async def create_class_assignment(
             detail="Invalid deadline format. Please provide a valid ISO 8601 string.",
         )
 
+    file_types = (
+        ".ipynb" if allowed_file_types is None else parse_file_types_or_422(allowed_file_types)
+    )
+
     assignment = Assignment(
+        allowed_file_types=file_types,
         class_id=id,
         title=title,
         description=description,
@@ -1140,7 +1156,10 @@ async def update_assignment(
         max_marks = form.get("max_marks")
         deadline = form.get("deadline")
         attachment = form.get("attachment")
+        allowed_file_types = form.get("allowed_file_types")
 
+        if allowed_file_types is not None:
+            assignment.allowed_file_types = parse_file_types_or_422(str(allowed_file_types))
         if title is not None and str(title).strip():
             assignment.title = str(title).strip()
         if description is not None:
@@ -1193,6 +1212,8 @@ async def update_assignment(
         except Exception:
             body = {}
 
+        if body.get("allowed_file_types") is not None:
+            assignment.allowed_file_types = parse_file_types_or_422(body["allowed_file_types"])
         if "title" in body and body["title"] and str(body["title"]).strip():
             assignment.title = str(body["title"]).strip()
         if "description" in body and body["description"] is not None:
@@ -2069,6 +2090,7 @@ async def create_assignment(
         rubric_text=payload.rubric_text,
         max_marks=payload.max_marks,
         deadline=payload.deadline,
+        allowed_file_types=",".join(payload.allowed_file_types),
     )
     session.add(assignment)
     await session.commit()
@@ -3256,7 +3278,7 @@ async def get_admin_submissions(
     for s in submissions:
         student = await session.get(Student, s.student_id)
         assignment = await session.get(Assignment, s.assignment_id)
-        cls = await session.get(Class, assignment.class_id) if assignment else None
+        cls = await session.get(Class, assignment.class_id) if assignment and assignment.class_id else None
         grade = (await session.execute(
             select(Grade).where(Grade.submission_id == s.id)
         )).scalar_one_or_none()

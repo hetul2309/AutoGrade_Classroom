@@ -27,7 +27,7 @@ def upgrade() -> None:
     sa.Column('rubric_text', sa.Text(), nullable=False, comment='Grading rubric — tells the LLM how to assign marks'),
     sa.Column('max_marks', sa.Float(), nullable=False),
     sa.Column('deadline', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_assignments_id'), 'assignments', ['id'], unique=False)
@@ -37,7 +37,7 @@ def upgrade() -> None:
     sa.Column('email', sa.String(length=255), nullable=False),
     sa.Column('hashed_password', sa.String(length=255), nullable=False),
     sa.Column('role', sa.Enum('student', 'admin', name='user_role'), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_students_email'), 'students', ['email'], unique=True)
@@ -47,7 +47,7 @@ def upgrade() -> None:
     sa.Column('student_id', sa.Integer(), nullable=False),
     sa.Column('assignment_id', sa.Integer(), nullable=False),
     sa.Column('file_path', sa.String(length=500), nullable=False),
-    sa.Column('submitted_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('submitted_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     sa.Column('status', sa.Enum('pending', 'processing', 'graded', 'flagged', 'error', name='submission_status'), nullable=False),
     sa.ForeignKeyConstraint(['assignment_id'], ['assignments.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['student_id'], ['students.id'], ondelete='CASCADE'),
@@ -65,7 +65,7 @@ def upgrade() -> None:
     sa.Column('reasoning_text', sa.Text(), nullable=False, comment='LLM explanation of why this mark was awarded'),
     sa.Column('flagged', sa.Boolean(), nullable=False),
     sa.Column('flag_reason', sa.Text(), nullable=True, comment="Explanation if flagged (e.g. 'Cells 3-5 are 92% similar to submission 42')"),
-    sa.Column('graded_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('graded_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     sa.Column('manually_edited', sa.Boolean(), nullable=False),
     sa.Column('edited_by_admin_id', sa.Integer(), nullable=True),
     sa.Column('edited_at', sa.DateTime(timezone=True), nullable=True),

@@ -431,3 +431,75 @@ async def test_admin_trigger_grading_endpoint(api_client, seed_users, test_assig
     data = resp.json()
     assert "assignment_id" in data
     assert data["assignment_id"] == test_assignment.id
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Allowed file types and the admin submissions list
+# ══════════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored_name, expected", [
+    ("my_lab.ipynb", "my_lab.ipynb"),
+    (None, "student_7_my_lab.ipynb"),
+])
+async def test_admin_submissions_list(api_client, seed_users, test_assignment, stored_name, expected):
+    async with AsyncSessionLocal() as session:
+        session.add(Submission(
+            student_id=seed_users["student_a"].id,
+            assignment_id=test_assignment.id,
+            file_path="/nowhere/student_7_my_lab.ipynb",
+            original_filename=stored_name,
+        ))
+        await session.commit()
+
+    resp = await api_client.get("/admin/submissions", headers=auth_headers(seed_users["admin"]))
+
+    assert resp.status_code == 200, resp.text
+    items = [i for i in resp.json() if i["assignment_id"] == test_assignment.id]
+    assert [i["file_name"] for i in items] == [expected]
+
+
+@pytest.mark.asyncio
+async def test_assignment_allowed_file_types(api_client, seed_users, test_assignment):
+    headers = auth_headers(seed_users["admin"])
+    url = f"/assignments/{test_assignment.id}"
+
+    resp = await api_client.get(url, headers=headers)
+    assert resp.json()["allowed_file_types"] == [".ipynb"]
+
+    for invalid in ([], [".exe"], 5):
+        resp = await api_client.patch(url, json={"allowed_file_types": invalid}, headers=headers)
+        assert resp.status_code == 422, invalid
+
+    resp = await api_client.patch(url, json={"allowed_file_types": [".py", ".c"]}, headers=headers)
+    assert resp.json()["allowed_file_types"] == [".py", ".c"]
+
+    # An update that omits the field leaves it alone.
+    resp = await api_client.patch(url, json={"title": "Renamed"}, headers=headers)
+    assert resp.json()["allowed_file_types"] == [".py", ".c"]
+
+
+@pytest.mark.asyncio
+async def test_create_assignment_allowed_file_types(api_client, seed_users):
+    headers = auth_headers(seed_users["admin"])
+    deadline = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+    payload = {"title": "T", "description": "D", "deadline": deadline}
+
+    resp = await api_client.post("/classes", json={"name": "File types"}, headers=headers)
+    assert resp.status_code in (200, 201), resp.text
+    class_id = resp.json()["id"]
+    url = f"/classes/{class_id}/assignments"
+
+    resp = await api_client.post(url, data=payload, headers=headers)
+    assert resp.json()["allowed_file_types"] == [".ipynb"]
+    resp = await api_client.post(url, data={**payload, "allowed_file_types": ".py,.java"}, headers=headers)
+    assert resp.json()["allowed_file_types"] == [".py", ".java"]
+    resp = await api_client.post(url, data={**payload, "allowed_file_types": ".exe"}, headers=headers)
+    assert resp.status_code == 422
+
+    resp = await api_client.post(
+        "/admin/assignments", json={**payload, "allowed_file_types": [".js"]}, headers=headers
+    )
+    assert resp.json()["allowed_file_types"] == [".js"]
+    await api_client.delete(f"/assignments/{resp.json()['id']}", headers=headers)
+    await api_client.delete(f"/classes/{class_id}", headers=headers)

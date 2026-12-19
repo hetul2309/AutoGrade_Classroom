@@ -6,7 +6,7 @@ from sqlalchemy import (
     Boolean, DateTime, Enum, Float, ForeignKey,
     Integer, String, Text, UniqueConstraint, func
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.database import Base
 
@@ -297,6 +297,10 @@ class Assignment(Base):
         Text, nullable=True,
         comment="Plagiarism & Cheating Policy — used for copy detection (hidden from students)"
     )
+    allowed_file_types: Mapped[str] = mapped_column(
+        String(100), nullable=False, default=".ipynb", server_default=".ipynb",
+        comment="Comma-separated file extensions students may submit"
+    )
     max_marks: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
     deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     results_published: Mapped[bool] = mapped_column(
@@ -340,6 +344,8 @@ class Submission(Base):
     )
     # Path or reference to the stored .ipynb file
     file_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    original_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    file_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
     cloudinary_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     cloudinary_public_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(
@@ -358,6 +364,13 @@ class Submission(Base):
     grade: Mapped["Grade | None"] = relationship(
         "Grade", back_populates="submission", uselist=False, cascade="all, delete-orphan"
     )
+
+    @validates("file_path")
+    def _forget_stale_filename(self, key: str, value: str) -> str:
+        """A replaced file must not keep the previous file's name."""
+        if self.file_path is not None and value != self.file_path:
+            self.original_filename = None
+        return value
 
     def __repr__(self) -> str:
         return f"<Submission id={self.id} student_id={self.student_id} status={self.status}>"

@@ -11,6 +11,7 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 ### 1. Classroom & Assignment Management
 * **Google Classroom-Style Hub:** Create classes, generate unique class codes, invite co-teachers, and manage enrolled students.
 * **Student Self-Enrollment:** Students can join any class instantly using its class code.
+* **Allowed File Types (backend only so far):** Each assignment stores which extensions it accepts (`.ipynb`, `.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`; default `.ipynb`), settable through the assignment create and update APIs. Uploads and grading still accept only `.ipynb`.
 * **Rich Assignments:** Publish assignments with lab handout attachments (PDFs/docs), submission deadlines, private LLM prompts, academic marking rubrics, and custom cheating/plagiarism policies.
 * **Assignment Deletion & Management:** Teachers and co-teachers can safely delete assignments with interactive confirmation dialogs, automatically cascading the removal of all student notebook submissions, evaluations, and uploaded cloud/local files.
 * **Handout Storage:** Automated Cloudinary cloud storage integration with local storage fallback.
@@ -159,11 +160,36 @@ docker compose up -d
 #### Option B: Cloud Database (Neon / Render)
 Simply paste your database connection string into `DATABASE_URL` in `.env` (using `postgresql+asyncpg://...`).
 
-Run Alembic migrations:
+Run Alembic migrations on an empty database, before the backend first starts:
 ```bash
 cd backend
 uv run alembic upgrade head
 ```
+
+| Revision | Purpose |
+|---|---|
+| `9189970e1a0d` | Initial schema |
+| `a1c4f7d20b31` | Catch-up: adds any table, column, index or enum that is missing. Its downgrade does nothing, so existing data is never dropped |
+| `b2d5a8e31c42` | Single-file submissions: `assignments.allowed_file_types`, `submissions.original_filename` and `file_type`, with a backfill of existing rows |
+
+Alembic uses the URL in `backend/alembic.ini` (local database), **not** `DATABASE_URL` from `.env`. To migrate another database, set `ALEMBIC_DATABASE_URL` for that command.
+
+#### Upgrading an existing database
+A database whose tables were created by the app itself has no `alembic_version` table. Back it up (on Neon, create a backup branch), mark it as being at the initial revision, then upgrade. **Do this before deploying the new backend code**, because startup never adds columns to existing tables.
+
+```powershell
+cd backend
+$env:ALEMBIC_DATABASE_URL = "postgresql://<user>:<password>@<host>/<dbname>?sslmode=require"
+uv run alembic current                 # no revision listed = not yet tracked
+uv run alembic stamp 9189970e1a0d      # only if not yet tracked
+uv run alembic upgrade head
+Remove-Item Env:ALEMBIC_DATABASE_URL
+```
+
+To undo only the single-file change: `uv run alembic downgrade a1c4f7d20b31`. Downgrading below that revision is not supported.
+
+#### Running tests
+The API tests **write to whatever `DATABASE_URL` points at**, so set it to a disposable, migrated database first. The migration tests always run on SQLite; they also run on PostgreSQL if `MIGRATION_TEST_DATABASE_URL` names an empty database ending in `_test` (its `public` schema is dropped).
 
 *(Optional) Seed mock users & classes:*
 ```bash

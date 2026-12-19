@@ -6,7 +6,32 @@ Pydantic data models and schemas for request validation and API responses.
 
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+
+
+# ── Submission File Types ─────────────────────────────────────────────────────
+
+ALLOWED_FILE_TYPES = (".ipynb", ".py", ".java", ".cpp", ".c", ".js", ".html")
+
+
+def parse_file_types(value: list[str] | str) -> list[str]:
+    """
+    Validates a list (or comma-separated string) of allowed submission extensions.
+    Raises ValueError if it is empty or has an unknown or repeated entry.
+    """
+    if isinstance(value, str):
+        value = [item.strip() for item in value.split(",") if item.strip()]
+    if not isinstance(value, list) or not value:
+        raise ValueError("Select at least one allowed file type.")
+    unknown = [item for item in value if item not in ALLOWED_FILE_TYPES]
+    if unknown:
+        raise ValueError(
+            f"Unsupported file type(s): {', '.join(map(str, unknown))}. "
+            f"Allowed: {', '.join(ALLOWED_FILE_TYPES)}."
+        )
+    if len(set(value)) != len(value):
+        raise ValueError("Allowed file types must not contain duplicates.")
+    return value
 
 
 # ── Auth & User Schemas ───────────────────────────────────────────────────────
@@ -211,6 +236,12 @@ class AssignmentCreateRequest(BaseModel):
     plagiarism_policy: Optional[str] = None
     max_marks: float = 100.0
     deadline: datetime
+    allowed_file_types: list[str] = [".ipynb"]
+
+    @field_validator("allowed_file_types")
+    @classmethod
+    def _check_file_types(cls, value: list[str]) -> list[str]:
+        return parse_file_types(value)
 
 
 class AssignmentUpdateRequest(BaseModel):
@@ -222,6 +253,12 @@ class AssignmentUpdateRequest(BaseModel):
     max_marks: Optional[float] = None
     deadline: Optional[datetime] = None
     results_published: Optional[bool] = None
+    allowed_file_types: Optional[list[str]] = None
+
+    @field_validator("allowed_file_types")
+    @classmethod
+    def _check_file_types(cls, value: Optional[list[str]]) -> Optional[list[str]]:
+        return None if value is None else parse_file_types(value)
 
 
 class AssignmentResponse(BaseModel):
@@ -239,8 +276,15 @@ class AssignmentResponse(BaseModel):
     has_attachment: bool = False
     cloudinary_url: Optional[str] = None
     created_at: datetime
+    allowed_file_types: list[str] = [".ipynb"]
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("allowed_file_types", mode="before")
+    @classmethod
+    def _split_file_types(cls, value):
+        # The database stores a comma-separated string.
+        return value.split(",") if isinstance(value, str) else value
 
 
 # ── Submission Schemas ────────────────────────────────────────────────────────
