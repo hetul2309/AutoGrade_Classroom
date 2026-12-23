@@ -20,6 +20,7 @@ import shutil
 import string
 import secrets
 import zipfile
+from collections import Counter
 logging.basicConfig(level=logging.INFO)
 from datetime import datetime, timezone
 from pathlib import Path
@@ -72,6 +73,7 @@ from app.models import (
     UserRole,
 )
 from app.pipeline import run_grading_pipeline
+from app.similarity import SOURCE_TYPES
 from app.submission_processing import NOTEBOOK_TYPE, resolve_file_type
 from app.storage import (
     delete_file_from_cloudinary,
@@ -715,6 +717,19 @@ def submission_file_fields(submission: Submission) -> dict:
     """The file name and type shown in AdminGradeItem."""
     name, ext = submission_name_and_type(submission)
     return {"original_filename": name, "file_type": ext}
+
+
+def same_type_peer_counts(submissions) -> dict[int, Optional[int]]:
+    """
+    For each submission id, how many other submissions in the list have the same file
+    type, typed as the similarity check types them. None for types it never compares.
+    """
+    types = {s.id: resolve_file_type(s.file_type, s.file_path) for s in submissions}
+    totals = Counter(types.values())
+    return {
+        sid: totals[t] - 1 if t == NOTEBOOK_TYPE or t in SOURCE_TYPES else None
+        for sid, t in types.items()
+    }
 
 
 def parse_file_types_or_422(value) -> str:
@@ -2444,6 +2459,7 @@ async def get_assignment_grades_for_admin(
     result = await session.execute(stmt)
     submissions = result.scalars().all()
     sub_map = {sub.student_id: sub for sub in submissions}
+    peer_counts = same_type_peer_counts(submissions)
 
     items: List[AdminGradeItem] = []
     processed_student_ids = set()
@@ -2468,6 +2484,7 @@ async def get_assignment_grades_for_admin(
                         grade_id=grade.id if grade else None,
                         submission_id=sub.id,
                         **submission_file_fields(sub),
+                        compared_with=peer_counts[sub.id],
                         student_id=sub.student_id,
                         student_id_str=sub.student.student_id_str if (sub.student and sub.student.student_id_str) else (student.student_id_str if student else None),
                         student_name=sub.student.name if sub.student else student.name,
@@ -2520,6 +2537,7 @@ async def get_assignment_grades_for_admin(
                     grade_id=grade.id if grade else None,
                     submission_id=sub.id,
                     **submission_file_fields(sub),
+                    compared_with=peer_counts[sub.id],
                     student_id=sub.student_id,
                     student_id_str=sub.student.student_id_str if sub.student else None,
                     student_name=sub.student.name if sub.student else "Unknown",

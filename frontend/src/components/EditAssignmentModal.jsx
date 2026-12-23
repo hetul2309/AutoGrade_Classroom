@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Edit3, Calendar, FileUp, FileText, CheckCircle, Cpu, Sparkles, Trash2 } from 'lucide-react';
 import { updateAssignmentApi } from '../api';
-import { getAllowedTypes } from '../fileTypes';
+import { chosenTypes, fileChoiceError, getAllowedTypes, initFileChoice } from '../fileTypes';
 import FileTypeSelector from './FileTypeSelector';
 
 export default function EditAssignmentModal({ assignment, onClose, onUpdated, onDelete }) {
@@ -24,7 +24,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
   const [maxMarks, setMaxMarks] = useState(assignment.max_marks || 100);
   const [deadline, setDeadline] = useState(formatForInput(assignment.deadline));
   const [attachment, setAttachment] = useState(null);
-  const [fileTypes, setFileTypes] = useState(getAllowedTypes(assignment));
+  const [fileChoice, setFileChoice] = useState(() => initFileChoice(getAllowedTypes(assignment)));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -43,8 +43,9 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (fileTypes.length === 0) {
-      setError('Select at least one allowed file type.');
+    const typeError = fileChoiceError(fileChoice);
+    if (typeError) {
+      setError(typeError);
       return;
     }
     setSaving(true);
@@ -56,7 +57,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
       formData.append('description', description);
       formData.append('rubric_text', rubricText);
       formData.append('max_marks', maxMarks);
-      formData.append('allowed_file_types', fileTypes.join(','));
+      formData.append('allowed_file_types', chosenTypes(fileChoice).join(','));
       if (deadline) {
         formData.append('deadline', new Date(deadline).toISOString());
       }
@@ -217,7 +218,7 @@ export default function EditAssignmentModal({ assignment, onClose, onUpdated, on
                 </div>
               </div>
 
-              <FileTypeSelector value={fileTypes} onChange={setFileTypes} />
+              <FileTypeSelector value={fileChoice} onChange={setFileChoice} />
 
               {/* PDF Handout Attachment */}
               <div style={{ marginTop: '4px' }}>

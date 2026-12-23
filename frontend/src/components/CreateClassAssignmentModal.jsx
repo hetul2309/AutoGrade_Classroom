@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, PlusCircle, Sparkles, FileUp, FileText, CheckCircle, ShieldAlert, Cpu } from 'lucide-react';
 import { createClassAssignmentApi } from '../api';
 import FileTypeSelector from './FileTypeSelector';
+import { chosenTypes, fileChoiceError, initFileChoice } from '../fileTypes';
 
 export default function CreateClassAssignmentModal({ classId, onClose, onCreated }) {
   const getDefaultDeadline = () => {
@@ -16,7 +17,7 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
   const [maxMarks, setMaxMarks] = useState(100);
   const [deadline, setDeadline] = useState(getDefaultDeadline());
   const [attachment, setAttachment] = useState(null);
-  const [fileTypes, setFileTypes] = useState(['.ipynb']);
+  const [fileChoice, setFileChoice] = useState(() => initFileChoice(['.ipynb']));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -46,8 +47,9 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (fileTypes.length === 0) {
-      setError('Select at least one allowed file type.');
+    const typeError = fileChoiceError(fileChoice);
+    if (typeError) {
+      setError(typeError);
       return;
     }
     setSaving(true);
@@ -59,7 +61,7 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
       formData.append('description', description);
       formData.append('rubric_text', rubricText);
       formData.append('max_marks', maxMarks);
-      formData.append('allowed_file_types', fileTypes.join(','));
+      formData.append('allowed_file_types', chosenTypes(fileChoice).join(','));
       formData.append('deadline', new Date(deadline).toISOString());
       if (attachment) {
         formData.append('attachment', attachment);
@@ -157,7 +159,7 @@ export default function CreateClassAssignmentModal({ classId, onClose, onCreated
                 />
               </div>
 
-              <FileTypeSelector value={fileTypes} onChange={setFileTypes} />
+              <FileTypeSelector value={fileChoice} onChange={setFileChoice} />
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', color: 'var(--text-muted)', marginBottom: '6px' }}>

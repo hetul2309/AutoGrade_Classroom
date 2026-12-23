@@ -329,6 +329,9 @@ class AdminGradeItem(BaseModel):
     assignment_id: int
     original_filename: Optional[str] = None  # both None when nothing was submitted
     file_type: Optional[str] = None
+    # Other submissions of the same file type in this assignment. None where it does
+    # not apply (nothing submitted, .html, or a response other than the grades list).
+    compared_with: Optional[int] = None
     marks: Optional[float] = None
     max_marks: Optional[float] = None
     reasoning_text: Optional[str] = None

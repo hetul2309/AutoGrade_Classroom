@@ -12,7 +12,7 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 * **Assignment Privacy:** The rubric, LLM prompt and plagiarism policy are returned only to admins and the class's teachers. A single assignment can be fetched only by members of its class (admins only for an assignment without a class). The `GET /assignments` list still includes every assignment's public fields.
 * **Google Classroom-Style Hub:** Create classes, generate unique class codes, invite co-teachers, and manage enrolled students.
 * **Student Self-Enrollment:** Students can join any class instantly using its class code.
-* **Allowed File Types:** Each assignment stores which extensions it accepts (`.ipynb`, `.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`; default `.ipynb`). Teachers tick them (at least one) when publishing or editing an assignment. Students see the allowed types, the file picker is limited to them, and the browser rejects other files with the same message as the server before anything is sent.
+* **Allowed File Types:** Each assignment stores which extensions it accepts (`.ipynb`, `.py`, `.java`, `.cpp`, `.c`, `.js`, `.html`; default `.ipynb`). When publishing or editing an assignment, teachers choose **Single file type** (one dropdown, default `.ipynb`) or **Multiple file types** (checkboxes, at least two). The edit form picks the mode from how many types are saved. The two-type minimum is a rule of the form; the API accepts one or more types. Students see the allowed types, the file picker is limited to them, and the browser rejects other files with the same message as the server before anything is sent.
 * **Submission Uploads & Downloads:** Both upload APIs (student, and teacher on behalf of a student) check the extension (case-insensitive) against the assignment's types and reject empty files, files containing null bytes, and `.ipynb` files that are not valid JSON. Size limits are `MAX_UPLOAD_MB_NOTEBOOK` (default 10) for `.ipynb` and `MAX_UPLOAD_MB_SOURCE` (default 1) for everything else. Source files need not be UTF-8. Single and ZIP downloads keep the original filename and extension; `.html` and `.js` are always sent as `text/plain` attachments. The Cloudinary copy is optional: if it fails, the file is kept on local disk only, which on hosts with temporary disks means it is lost at the next redeploy.
 * **ZIP Filename:** The ZIP is named from the ASCII letters and digits of the assignment title, or `assignment_<id>` when it has none (for example a Hindi title).
 * **Rich Assignments:** Publish assignments with lab handout attachments (PDFs/docs), submission deadlines, private LLM prompts, academic marking rubrics, and custom cheating/plagiarism policies.
@@ -29,7 +29,7 @@ AutoGrade Classroom combines Google Classroom-style course management with AI-po
 * **Strict Teacher Control:** **No unauthorized automatic grading.** Grading is strictly manual—it only runs when an instructor clicks **"Grade Pending"** or **"Recheck All"**.
 
 ### 3. Dual-Engine Plagiarism Detection
-Only submissions of the **same file type** within one assignment are compared. `.html` files are never compared. No LLM is involved in detection.
+Only submissions of the **same file type** within one assignment are compared: `.c` is never compared with `.cpp`, or `.py` with `.ipynb`, even when an assignment allows both. `.html` files are never compared. A file with no other file of its type in the run is skipped, and the server logs it. No LLM is involved in detection.
 
 | Files | How they are compared | Threshold | Effect of a flag |
 |---|---|---|---|
@@ -52,6 +52,7 @@ Limits to keep in mind:
 
 ### 4. Teacher Evaluation & Review Dashboard
 * **Real-Time Grading Table:** Filter students by status (`Graded`, `Pending`, `Flagged`, `No Submission`) and search by name, student ID, or email.
+* **Comparison Count:** Under each evaluation, the table notes how many other files of the same type the assignment has (`compared_with` in the admin grades list), for example "3 other .java files to compare with", so a missing flag is not mistaken for a clean result when there was nothing to compare with. It is counted when the table loads and is not a record of the comparisons made: very short source files are not compared, and late uploads or a single "Recheck" are not compared with the others until **"Recheck All"**. `.html` rows show no note.
 * **Teacher Assignment Upload (On Behalf of Student):** Teachers can upload or replace a file (of the assignment's allowed types) for any student directly inside the "Edit" modal to accept late or offline submissions without reopening the assignment deadline. Uploading changes the student's status to `Pending` and enables single "Recheck" and batch "Recheck All" grading.
 * **Manual Overrides & Audit Trail:** Teachers can manually adjust marks, edit AI reasoning, or toggle copy flags with timestamps and teacher ID logging.
 * **Live Recheck System:** Single-student re-evaluation or batch **"Recheck All"** using updated rubrics and prompts.
@@ -236,6 +237,8 @@ Remove-Item Env:ALEMBIC_DATABASE_URL
 To undo only the single-file change: `uv run alembic downgrade a1c4f7d20b31`. Downgrading below that revision is not supported.
 
 #### Running tests
+Frontend form logic: `cd frontend && node --test tests/` (Node's built-in runner, no extra packages).
+
 The API tests **write to whatever `DATABASE_URL` points at**, so set it to a disposable, migrated database first. The migration tests always run on SQLite; they also run on PostgreSQL if `MIGRATION_TEST_DATABASE_URL` names an empty database ending in `_test` (its `public` schema is dropped).
 
 *(Optional) Seed mock users & classes:*

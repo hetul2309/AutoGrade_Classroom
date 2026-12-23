@@ -37,7 +37,7 @@ import EditAssignmentModal from '../components/EditAssignmentModal';
 import EditGradeModal from '../components/EditGradeModal';
 import SimilarityFlagModal from '../components/SimilarityFlagModal';
 import Toast from '../components/Toast';
-import { checkFileType, getAllowedTypes } from '../fileTypes';
+import { checkFileType, describeAllowedTypes, describePeers, getAllowedTypes } from '../fileTypes';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { TrustBadge, ReasoningView, FlagDetailPanel } from '../components/trustgrade';
 import { getTrustgradeStatusApi } from '../services/trustgradeApi';
@@ -1217,7 +1217,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                             </div>
 
                             <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: '10px' }}>
-                              Allowed file types: <strong>{allowedTypes.join(', ')}</strong>
+                              {describeAllowedTypes(allowedTypes)}
                             </div>
 
                             {isUploaded ? (
@@ -1964,6 +1964,14 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                             </div>
                           ) : (
                             <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>Awaiting grading</span>
+                          )}
+                          {!isNoSub && item.compared_with != null && (
+                            <div
+                              style={{ marginTop: '6px', fontSize: '0.72rem', color: 'var(--text-dim)' }}
+                              title="Files of the same type in this assignment. Very short source files are not compared, and a late upload or a single Recheck is not compared with the others: use Recheck All for that."
+                            >
+                              {describePeers(item.compared_with, item.file_type)}
+                            </div>
                           )}
                         </td>
 

@@ -289,6 +289,12 @@ async def similarity_check_node(state: PipelineState) -> Dict[str, Any]:
         )
 
     # Need at least 2 submissions of a type to compare
+    for file_type, group in groups.items():
+        if len(group) == 1:
+            logger.info(
+                "Similarity check skipped submission id=%d: no other %s file in this run",
+                group[0].submission_id, file_type,
+            )
     groups = {file_type: group for file_type, group in groups.items() if len(group) >= 2}
     if not groups:
         logger.info("No file type has 2 comparable submissions. Skipping similarity check.")

@@ -6,7 +6,7 @@ import {
 import { getAssignmentsApi, getMyGradesApi, uploadSubmissionApi } from '../api';
 import Toast from '../components/Toast';
 import LoadingSpinner from '../components/LoadingSpinner';
-import { checkFileType, getAllowedTypes } from '../fileTypes';
+import { checkFileType, describeAllowedTypes, getAllowedTypes } from '../fileTypes';
 import { ReasoningView } from '../components/trustgrade';
 import { getTrustgradeStatusApi } from '../services/trustgradeApi';
 
@@ -323,7 +323,7 @@ export default function StudentPortal({ currentUser }) {
                           {submission ? 'Update or Replace Submission' : 'Submit Your Work'}
                         </div>
                         <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>
-                          Allowed file types: <strong>{allowedTypes.join(', ')}</strong>
+                          {describeAllowedTypes(allowedTypes)}
                         </div>
                         {submission?.file_name && (
                           <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px', wordBreak: 'break-all' }}>
