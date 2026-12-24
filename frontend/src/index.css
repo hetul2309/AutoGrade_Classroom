@@ -220,6 +220,10 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 /* Badges */
+.grades-table .badge {
+  white-space: nowrap;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;

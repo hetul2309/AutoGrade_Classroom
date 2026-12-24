@@ -35,6 +35,11 @@ export function publishWarning(grades) {
   return `${subject} flagged by the security check and will receive 0. Publish anyway?`;
 }
 
+/** Tooltip and accessible name of a row's download button. */
+export function downloadLabel(item) {
+  return [item.student_name, item.original_filename].filter(Boolean).join(' - ') || 'Download file';
+}
+
 /** The "AI Reason" column of the CSV export. */
 export function csvReason(item) {
   if (item.display_reasoning) return item.display_reasoning;

@@ -41,7 +41,7 @@ import Toast from '../components/Toast';
 import { checkFileType, describeAllowedTypes, describePeers, getAllowedTypes } from '../fileTypes';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ReasoningCell from '../components/ReasoningCell';
-import { PUBLISHED_TOOLTIP, canScan, csvReason, hasTypedFlags, publishWarning, scanIndicator } from '../gradeDisplay';
+import { PUBLISHED_TOOLTIP, canScan, csvReason, downloadLabel, hasTypedFlags, publishWarning, scanIndicator } from '../gradeDisplay';
 
 import lavenderLoadingSvg from '../assets/lavender_loading.svg';
 import pinkLoadingSvg from '../assets/pink_loading.svg';
@@ -1854,13 +1854,13 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
 
           {/* Grades Table */}
           <div className="glass-panel" style={{ borderRadius: '14px', overflow: 'hidden' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <table className="grades-table" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--border-subtle)', background: 'rgba(255,255,255,0.02)' }}>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Student</th>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Status</th>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Marks</th>
-                  <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>File</th>
+                  <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase', width: '1%' }}>File</th>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>AI Reasoning & Evaluation</th>
                   <th style={{ padding: '14px 18px', fontSize: '0.78rem', color: 'var(--text-dim)', textTransform: 'uppercase', textAlign: 'right' }}>Actions</th>
                 </tr>
@@ -1891,7 +1891,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
 
                         <td style={{ padding: '14px 18px' }}>
                           {isNoSub ? (
-                            <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '4px 10px', fontSize: '0.74rem' }}>
+                            <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
                               No Submission
                             </span>
                           ) : isThisRechecking ? (
@@ -1941,35 +1941,31 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                         {/* Submitted file and its download */}
                         <td style={{ padding: '14px 18px' }}>
                           {!isNoSub ? (
-                            <>
-                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginBottom: '6px', maxWidth: '180px', wordBreak: 'break-all' }}>
-                              {item.original_filename}
-                            </div>
                             <button
                               onClick={() => handleDownloadSingle(item)}
                               disabled={downloadingSubId === item.submission_id}
                               className="btn-secondary"
                               style={{
-                                padding: '5px 12px',
+                                padding: '6px 12px',
+                                minHeight: '32px',
                                 fontSize: '0.78rem',
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: '6px',
+                                justifyContent: 'center',
                                 borderColor: 'rgba(6, 182, 212, 0.45)',
                                 background: 'rgba(6, 182, 212, 0.08)',
                                 color: 'var(--accent-cyan)',
                                 borderRadius: '8px'
                               }}
-                              title={`Download ${item.student_name}'s uploaded file (${item.original_filename})`}
+                              title={downloadLabel(item)}
+                              aria-label={downloadLabel(item)}
                             >
                               {downloadingSubId === item.submission_id ? (
                                 <div className="animate-spin" style={{ width: '12px', height: '12px', border: '2px solid var(--accent-cyan)', borderTopColor: 'transparent', borderRadius: '50%' }} />
                               ) : (
-                                <FileDown size={13} />
+                                <FileDown size={14} />
                               )}
-                              <span>{item.file_type}</span>
                             </button>
-                            </>
                           ) : (
                             <span style={{ color: 'var(--text-dim)', fontWeight: '700', paddingLeft: '8px' }}>—</span>
                           )}
