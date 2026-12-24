@@ -171,6 +171,7 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
   // 'loading' until Google's button is in place, then 'ready'; 'failed' can be retried
   const [googleState, setGoogleState] = useState(clientId ? 'loading' : 'unconfigured');
   const [googleAttempt, setGoogleAttempt] = useState(0);
+  const [clickedEarly, setClickedEarly] = useState(false);
 
   useEffect(() => {
     if (!clientId || (mode !== 'login' && mode !== 'signup')) return undefined;
@@ -180,6 +181,7 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
       if (!cancelled) setGoogleState('ready');
     };
     setGoogleState('loading');
+    setClickedEarly(false);
     loadGoogleIdentity()
       .then((identity) => {
         const overlay = document.getElementById('google-gsi-hidden-overlay');
@@ -238,14 +240,14 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
     };
   }, []);
 
-  // While Google's button loads, its space stays empty; a slow server is reported there
-  const googleLoading = mode !== 'signup-otp' && googleState === 'loading';
-  const showServerMessage = serverState === 'down'
-    || (serverState === 'waking' && (mode === 'signup-otp' || !['loading', 'ready'].includes(googleState)));
+  // A slow server is reported under the Google button, or here when that button is not shown
+  const showServerMessage = serverState === 'down' || (serverState === 'waking' && mode === 'signup-otp');
 
   const handleManualGoogleClick = () => {
     if (!clientId) {
       showToast('Google Sign-In is not configured yet. Please check VITE_GOOGLE_CLIENT_ID.', 'warning');
+    } else if (googleState === 'loading') {
+      setClickedEarly(true);
     } else if (googleState === 'failed') {
       setGoogleAttempt((n) => n + 1);
     } else if (googleState === 'ready') {
@@ -767,8 +769,6 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
                 id="google-custom-signin-btn"
                 className="google-auth-btn"
                 onClick={handleManualGoogleClick}
-                disabled={googleState === 'loading'}
-                style={{ visibility: googleLoading ? 'hidden' : 'visible' }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.borderColor = isLight ? '#FF6A00' : 'rgba(255, 106, 0, 0.7)';
                   e.currentTarget.style.background = isLight
@@ -799,25 +799,14 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
                 }}
               >
                 <GoogleIcon />
-                <span>
-                  {googleState === 'failed'
-                    ? 'Google Sign-In did not load. Click to retry'
-                    : mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
-                </span>
+                <span>{mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}</span>
               </button>
-
-              {googleLoading && serverState === 'waking' && (
-                <div
-                  role="status"
-                  style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.84rem', color: 'var(--text-muted)', textAlign: 'center' }}
-                >
-                  Waking up the server, this can take up to a minute...
-                </div>
-              )}
 
               {/* Hidden GSI overlay to capture clicks seamlessly for Google Identity Services */}
               <div
                 id="google-gsi-hidden-overlay"
+                data-loading={googleState === 'loading' || undefined}
+                onClick={googleState === 'loading' ? handleManualGoogleClick : undefined}
                 style={{
                   position: 'absolute',
                   top: 0,
@@ -828,10 +817,27 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
                   zIndex: 3,
                   overflow: 'hidden',
                   cursor: 'pointer',
-                  pointerEvents: googleState === 'ready' ? 'auto' : 'none',
+                  // Covering the button while loading too keeps its hover look unchanged
+                  pointerEvents: googleState === 'ready' || googleState === 'loading' ? 'auto' : 'none',
                 }}
               />
             </div>
+
+            {googleState !== 'ready' && (
+              <div role="status" style={{ fontSize: '0.84rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+                {googleState === 'loading' && clickedEarly && (
+                  <div style={{ marginTop: '8px' }}>Still loading, please wait a moment</div>
+                )}
+                {googleState === 'failed' && (
+                  <div style={{ marginTop: '8px', cursor: 'pointer' }} onClick={handleManualGoogleClick}>
+                    Google Sign-In did not load. Click to retry
+                  </div>
+                )}
+                {serverState === 'waking' && (
+                  <div style={{ marginTop: '8px' }}>Waking up the server, this can take up to a minute...</div>
+                )}
+              </div>
+            )}
 
             {/* Dashed divider */}
             <div

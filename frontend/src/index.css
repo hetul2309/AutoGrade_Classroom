@@ -418,6 +418,11 @@ input[type="password"]::-ms-clear {
 }
 
 /* Google Auth Button */
+/* A half-loaded Google frame must not swallow early clicks */
+#google-gsi-hidden-overlay[data-loading] * {
+  pointer-events: none !important;
+}
+
 .google-auth-btn {
   width: 100%;
   min-height: 46px;
