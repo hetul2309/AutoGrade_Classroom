@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   BookOpen, Lock, Mail, ArrowRight, Shield, AlertCircle,
   User, IdCard, UserPlus, LogIn, CheckCircle2, Eye, EyeOff,
   KeyRound, RefreshCw, X, ArrowLeft, Sparkles, Sun, Moon
 } from 'lucide-react';
 import {
+  API_BASE,
   loginApi,
   registerApi,
   googleLoginApi,
@@ -13,6 +14,8 @@ import {
   resetPasswordApi
 } from '../api';
 import Toast from '../components/Toast';
+import { loadGoogleIdentity } from '../googleIdentity';
+import { wakeServer } from '../serverWake';
 import lightLoadingSvg from '../assets/light_loading.svg';
 import darkLoadingSvg from '../assets/dark_loading.svg';
 
@@ -161,38 +164,91 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
     }
   };
 
-  useEffect(() => {
-    if (window.google && clientId && (mode === 'login' || mode === 'signup')) {
-      try {
-        window.google.accounts.id.initialize({
-          client_id: clientId,
-          callback: handleGoogleCredentialResponse,
-        });
+  // The callback given to Google is kept current through a ref
+  const credentialHandlerRef = useRef(handleGoogleCredentialResponse);
+  credentialHandlerRef.current = handleGoogleCredentialResponse;
 
-        const gsiOverlay = document.getElementById('google-gsi-hidden-overlay');
-        if (gsiOverlay) {
-          window.google.accounts.id.renderButton(gsiOverlay, {
-            theme: isLight ? 'outline' : 'filled_black',
-            size: 'large',
-            width: 400,
-            shape: 'rectangular',
-          });
-        }
-      } catch (err) {
-        console.warn('Google GSI Init failed:', err);
-      }
-    }
-  }, [clientId, mode, isLight]);
+  // 'loading' until Google's button is in place, then 'ready'; 'failed' can be retried
+  const [googleState, setGoogleState] = useState(clientId ? 'loading' : 'unconfigured');
+  const [googleAttempt, setGoogleAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!clientId || (mode !== 'login' && mode !== 'signup')) return undefined;
+    let cancelled = false;
+    let fallback;
+    const ready = () => {
+      if (!cancelled) setGoogleState('ready');
+    };
+    setGoogleState('loading');
+    loadGoogleIdentity()
+      .then((identity) => {
+        const overlay = document.getElementById('google-gsi-hidden-overlay');
+        if (cancelled || !overlay) return;
+        identity.initialize({
+          client_id: clientId,
+          callback: (response) => credentialHandlerRef.current(response),
+        });
+        overlay.replaceChildren();
+        identity.renderButton(overlay, {
+          theme: isLight ? 'outline' : 'filled_black',
+          size: 'large',
+          width: 400,
+          shape: 'rectangular',
+        });
+        // The button is an iframe: it takes clicks only once it has loaded
+        const frame = overlay.querySelector('iframe');
+        if (!frame) return ready();
+        frame.addEventListener('load', ready, { once: true });
+        fallback = setTimeout(ready, 4000);
+      })
+      .catch((err) => {
+        console.warn('Google Sign-In failed to initialise:', err);
+        if (!cancelled) setGoogleState('failed');
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(fallback);
+    };
+  }, [clientId, mode, isLight, googleAttempt]);
+
+  // Try again when the connection or the tab comes back
+  useEffect(() => {
+    if (googleState !== 'failed') return undefined;
+    const retry = () => setGoogleAttempt((n) => n + 1);
+    window.addEventListener('online', retry);
+    window.addEventListener('focus', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      window.removeEventListener('focus', retry);
+    };
+  }, [googleState]);
+
+  // Tell the user when the sleeping server has not answered yet
+  const [serverState, setServerState] = useState('unknown'); // 'waking' | 'down' | 'ok'
+  useEffect(() => {
+    let cancelled = false;
+    const slow = setTimeout(() => setServerState('waking'), 4000);
+    wakeServer(API_BASE).then((ok) => {
+      clearTimeout(slow);
+      if (!cancelled) setServerState(ok ? 'ok' : 'down');
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(slow);
+    };
+  }, []);
 
   const handleManualGoogleClick = () => {
-    if (window.google && clientId) {
+    if (!clientId) {
+      showToast('Google Sign-In is not configured yet. Please check VITE_GOOGLE_CLIENT_ID.', 'warning');
+    } else if (googleState === 'failed') {
+      setGoogleAttempt((n) => n + 1);
+    } else if (googleState === 'ready') {
       try {
         window.google.accounts.id.prompt();
       } catch {
         showToast('Could not display Google One-Tap prompt.', 'error');
       }
-    } else {
-      showToast('Google Sign-In is not configured yet. Please check VITE_GOOGLE_CLIENT_ID.', 'warning');
     }
   };
 
@@ -678,6 +734,17 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
           </div>
         )}
 
+        {(serverState === 'waking' || serverState === 'down') && (
+          <div
+            role="status"
+            style={{ fontSize: '0.84rem', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '16px' }}
+          >
+            {serverState === 'waking'
+              ? 'Waking up the server, this can take up to a minute...'
+              : 'The server is not responding. Please try again in a moment.'}
+          </div>
+        )}
+
         {/* Google SSO Container (Only in Login/Signup modes) */}
         {mode !== 'signup-otp' && (
           <div style={{ marginBottom: '22px' }}>
@@ -695,6 +762,8 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
                 id="google-custom-signin-btn"
                 className="google-auth-btn"
                 onClick={handleManualGoogleClick}
+                disabled={googleState === 'loading'}
+                aria-busy={googleState === 'loading'}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.borderColor = isLight ? '#FF6A00' : 'rgba(255, 106, 0, 0.7)';
                   e.currentTarget.style.background = isLight
@@ -724,9 +793,17 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
                   e.currentTarget.style.transform = 'translateY(-1px)';
                 }}
               >
-                <GoogleIcon />
+                {googleState === 'loading' ? (
+                  <div className="animate-spin" style={{ width: '18px', height: '18px', border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%' }} />
+                ) : (
+                  <GoogleIcon />
+                )}
                 <span>
-                  {mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
+                  {googleState === 'loading'
+                    ? 'Loading Google Sign-In...'
+                    : googleState === 'failed'
+                      ? 'Google Sign-In did not load. Click to retry'
+                      : mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
                 </span>
               </button>
 
@@ -743,6 +820,7 @@ export default function LoginPage({ onLoginSuccess, theme = 'light', onToggleThe
                   zIndex: 3,
                   overflow: 'hidden',
                   cursor: 'pointer',
+                  pointerEvents: googleState === 'ready' ? 'auto' : 'none',
                 }}
               />
             </div>

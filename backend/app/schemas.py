@@ -337,6 +337,14 @@ class AdminGradeItem(BaseModel):
     reasoning_text: Optional[str] = None
     flagged: bool = False
     flag_reason: Optional[str] = None
+    flag_type: Optional[str] = None
+    # Composed reasoning for rows with flag_type; None means show the stored text.
+    display_reasoning: Optional[str] = None
+    # Teacher only: none of these are in any student-facing schema.
+    scan_status: str = "unscanned"
+    scan_score: Optional[float] = None
+    scan_detail: Optional[str] = None
+    scanned_at: Optional[datetime] = None
     submission_status: str
     submitted_at: Optional[datetime] = None
     graded_at: Optional[datetime] = None

@@ -1,0 +1,549 @@
+{
+ "download all": {
+  "body": [
+   "9002_alice.ipynb",
+   "9003_bob.ipynb",
+   "9004_carol.py",
+   "9005_dan.py",
+   "9007_frank.ipynb"
+  ],
+  "status": 200
+ },
+ "download one": {
+  "body": {
+   "bytes": 65,
+   "disposition": "attachment; filename=\"9004_carol.py\""
+  },
+  "status": 200
+ },
+ "grades of Alice": {
+  "body": [
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "file_name": "alice.ipynb",
+    "graded_at": "2026-02-02T00:00:00Z",
+    "marks": 0.0,
+    "max_marks": 10.0,
+    "reasoning_text": "Flagged for copy case: 93% code match with student 9003 (bob@example.edu)",
+    "status": "flagged",
+    "submission_id": 9301,
+    "submitted_at": "2026-01-20T00:00:00Z"
+   }
+  ],
+  "status": 200
+ },
+ "grades of Bob": {
+  "body": [
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "file_name": "bob.ipynb",
+    "graded_at": "2026-02-02T00:00:00Z",
+    "marks": 8.5,
+    "max_marks": 10.0,
+    "reasoning_text": "Correct.\n\n💡 What would raise this grade: add tests.",
+    "status": "graded",
+    "submission_id": 9302,
+    "submitted_at": "2026-01-20T00:00:00Z"
+   }
+  ],
+  "status": 200
+ },
+ "grades of Carol": {
+  "body": [
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "file_name": "carol.py",
+    "graded_at": "2026-02-02T00:00:00Z",
+    "marks": 7.0,
+    "max_marks": 10.0,
+    "reasoning_text": "Works, but unclear.",
+    "status": "graded",
+    "submission_id": 9303,
+    "submitted_at": "2026-01-20T00:00:00Z"
+   }
+  ],
+  "status": 200
+ },
+ "grades of Dan": {
+  "body": [
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "file_name": "dan.py",
+    "graded_at": "2026-02-02T00:00:00Z",
+    "marks": 6.0,
+    "max_marks": 10.0,
+    "reasoning_text": "Edited by the teacher.",
+    "status": "graded",
+    "submission_id": 9304,
+    "submitted_at": "2026-01-20T00:00:00Z"
+   }
+  ],
+  "status": 200
+ },
+ "grades of Eve": {
+  "body": [
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "file_name": null,
+    "graded_at": null,
+    "marks": 0.0,
+    "max_marks": 10.0,
+    "reasoning_text": "No file uploaded (Not submitted).",
+    "status": "no_submission",
+    "submission_id": null,
+    "submitted_at": null
+   }
+  ],
+  "status": 200
+ },
+ "grades of Frank": {
+  "body": [
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "file_name": "frank.ipynb",
+    "graded_at": null,
+    "marks": null,
+    "max_marks": null,
+    "reasoning_text": null,
+    "status": "pending",
+    "submission_id": 9305,
+    "submitted_at": "2026-01-20T00:00:00Z"
+   }
+  ],
+  "status": 200
+ },
+ "portal stats": {
+  "body": {
+   "total_admins": 1,
+   "total_assignments": 1,
+   "total_classes": 1,
+   "total_graded": 4,
+   "total_instructors": 1,
+   "total_students": 6,
+   "total_submissions": 5,
+   "total_users": 7
+  },
+  "status": 200
+ },
+ "portal submissions": {
+  "body": [
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "class_id": 9100,
+    "class_name": "Legacy class",
+    "file_name": "alice.ipynb",
+    "flagged": true,
+    "graded_at": "2026-02-02T00:00:00Z",
+    "id": 9301,
+    "marks": 0.0,
+    "max_marks": 10.0,
+    "status": "flagged",
+    "student_email": "alice@example.edu",
+    "student_id": 9002,
+    "student_name": "Alice",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   },
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "class_id": 9100,
+    "class_name": "Legacy class",
+    "file_name": "bob.ipynb",
+    "flagged": false,
+    "graded_at": "2026-02-02T00:00:00Z",
+    "id": 9302,
+    "marks": 8.5,
+    "max_marks": 10.0,
+    "status": "graded",
+    "student_email": "bob@example.edu",
+    "student_id": 9003,
+    "student_name": "Bob",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   },
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "class_id": 9100,
+    "class_name": "Legacy class",
+    "file_name": "carol.py",
+    "flagged": true,
+    "graded_at": "2026-02-02T00:00:00Z",
+    "id": 9303,
+    "marks": 7.0,
+    "max_marks": 10.0,
+    "status": "flagged",
+    "student_email": "carol@example.edu",
+    "student_id": 9004,
+    "student_name": "Carol",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   },
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "class_id": 9100,
+    "class_name": "Legacy class",
+    "file_name": "dan.py",
+    "flagged": true,
+    "graded_at": "2026-02-02T00:00:00Z",
+    "id": 9304,
+    "marks": 6.0,
+    "max_marks": 10.0,
+    "status": "flagged",
+    "student_email": "dan@example.edu",
+    "student_id": 9005,
+    "student_name": "Dan",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   },
+   {
+    "assignment_id": 9200,
+    "assignment_title": "Lab",
+    "class_id": 9100,
+    "class_name": "Legacy class",
+    "file_name": "frank.ipynb",
+    "flagged": false,
+    "graded_at": null,
+    "id": 9305,
+    "marks": null,
+    "max_marks": 10.0,
+    "status": "pending",
+    "student_email": "frank@example.edu",
+    "student_id": 9007,
+    "student_name": "Frank",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   }
+  ],
+  "status": 200
+ },
+ "student assignment": {
+  "body": {
+   "allowed_file_types": [
+    ".ipynb",
+    ".py"
+   ],
+   "attachment_name": null,
+   "class_id": 9100,
+   "cloudinary_url": null,
+   "created_at": "2026-01-04T00:00:00Z",
+   "deadline": "2026-02-01T00:00:00Z",
+   "description": "Do it",
+   "has_attachment": false,
+   "id": 9200,
+   "llm_prompt": null,
+   "max_marks": 10.0,
+   "plagiarism_policy": null,
+   "results_published": true,
+   "rubric_text": "",
+   "title": "Lab"
+  },
+  "status": 200
+ },
+ "teacher assignment": {
+  "body": {
+   "allowed_file_types": [
+    ".ipynb",
+    ".py"
+   ],
+   "attachment_name": null,
+   "class_id": 9100,
+   "cloudinary_url": null,
+   "created_at": "2026-01-04T00:00:00Z",
+   "deadline": "2026-02-01T00:00:00Z",
+   "description": "Do it",
+   "has_attachment": false,
+   "id": 9200,
+   "llm_prompt": null,
+   "max_marks": 10.0,
+   "plagiarism_policy": null,
+   "results_published": true,
+   "rubric_text": "R",
+   "title": "Lab"
+  },
+  "status": 200
+ },
+ "teacher assignments": {
+  "body": [
+   {
+    "allowed_file_types": [
+     ".ipynb",
+     ".py"
+    ],
+    "attachment_name": null,
+    "class_id": 9100,
+    "cloudinary_url": null,
+    "created_at": "2026-01-04T00:00:00Z",
+    "deadline": "2026-02-01T00:00:00Z",
+    "description": "Do it",
+    "has_attachment": false,
+    "id": 9200,
+    "llm_prompt": null,
+    "max_marks": 10.0,
+    "plagiarism_policy": null,
+    "results_published": true,
+    "rubric_text": "R",
+    "title": "Lab"
+   }
+  ],
+  "status": 200
+ },
+ "teacher class": {
+  "body": {
+   "assignment_count": 1,
+   "code": "LEGACY",
+   "color": "c",
+   "created_at": "2026-01-02T00:00:00Z",
+   "id": 9100,
+   "is_creator": true,
+   "is_teacher": true,
+   "name": "Legacy class",
+   "section": "A",
+   "student_count": 6,
+   "teacher_id": 9001,
+   "teacher_name": "Teacher"
+  },
+  "status": 200
+ },
+ "teacher class assignments": {
+  "body": [
+   {
+    "allowed_file_types": [
+     ".ipynb",
+     ".py"
+    ],
+    "attachment_name": null,
+    "class_id": 9100,
+    "cloudinary_url": null,
+    "created_at": "2026-01-04T00:00:00Z",
+    "deadline": "2026-02-01T00:00:00Z",
+    "description": "Do it",
+    "has_attachment": false,
+    "id": 9200,
+    "llm_prompt": null,
+    "max_marks": 10.0,
+    "plagiarism_policy": null,
+    "results_published": true,
+    "rubric_text": "R",
+    "title": "Lab"
+   }
+  ],
+  "status": 200
+ },
+ "teacher grades": {
+  "body": [
+   {
+    "assignment_id": 9200,
+    "compared_with": 2,
+    "edited_at": null,
+    "edited_by_admin_id": null,
+    "file_type": ".ipynb",
+    "flag_reason": "Code match of 93.0% detected with Student ID 9003 (Bob, bob@example.edu) across 3 cell(s).",
+    "flagged": true,
+    "grade_id": 9401,
+    "graded_at": "2026-02-02T00:00:00Z",
+    "manually_edited": false,
+    "marks": 0.0,
+    "max_marks": 10.0,
+    "original_filename": "alice.ipynb",
+    "reasoning_text": "Flagged for copy case: 93% code match with student 9003 (bob@example.edu)",
+    "student_email": "alice@example.edu",
+    "student_id": 9002,
+    "student_id_str": "9002",
+    "student_name": "Alice",
+    "submission_id": 9301,
+    "submission_status": "flagged",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   },
+   {
+    "assignment_id": 9200,
+    "compared_with": 2,
+    "edited_at": null,
+    "edited_by_admin_id": null,
+    "file_type": ".ipynb",
+    "flag_reason": null,
+    "flagged": false,
+    "grade_id": 9402,
+    "graded_at": "2026-02-02T00:00:00Z",
+    "manually_edited": false,
+    "marks": 8.5,
+    "max_marks": 10.0,
+    "original_filename": "bob.ipynb",
+    "reasoning_text": "Correct.\n\n💡 What would raise this grade: add tests.",
+    "student_email": "bob@example.edu",
+    "student_id": 9003,
+    "student_id_str": "9003",
+    "student_name": "Bob",
+    "submission_id": 9302,
+    "submission_status": "graded",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   },
+   {
+    "assignment_id": 9200,
+    "compared_with": 1,
+    "edited_at": null,
+    "edited_by_admin_id": null,
+    "file_type": ".py",
+    "flag_reason": "Possible copy, please review (marks not changed): 97.0% similar to the submission of Dan (dan@example.edu, Student ID 9005).",
+    "flagged": true,
+    "grade_id": 9403,
+    "graded_at": "2026-02-02T00:00:00Z",
+    "manually_edited": false,
+    "marks": 7.0,
+    "max_marks": 10.0,
+    "original_filename": "carol.py",
+    "reasoning_text": "Works, but unclear.",
+    "student_email": "carol@example.edu",
+    "student_id": 9004,
+    "student_id_str": "9004",
+    "student_name": "Carol",
+    "submission_id": 9303,
+    "submission_status": "flagged",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   },
+   {
+    "assignment_id": 9200,
+    "compared_with": 1,
+    "edited_at": null,
+    "edited_by_admin_id": null,
+    "file_type": ".py",
+    "flag_reason": "Edited by the teacher.",
+    "flagged": true,
+    "grade_id": 9404,
+    "graded_at": "2026-02-02T00:00:00Z",
+    "manually_edited": true,
+    "marks": 6.0,
+    "max_marks": 10.0,
+    "original_filename": "dan.py",
+    "reasoning_text": "Edited by the teacher.",
+    "student_email": "dan@example.edu",
+    "student_id": 9005,
+    "student_id_str": "9005",
+    "student_name": "Dan",
+    "submission_id": 9304,
+    "submission_status": "flagged",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   },
+   {
+    "assignment_id": 9200,
+    "compared_with": null,
+    "edited_at": null,
+    "edited_by_admin_id": null,
+    "file_type": null,
+    "flag_reason": null,
+    "flagged": false,
+    "grade_id": null,
+    "graded_at": null,
+    "manually_edited": false,
+    "marks": 0.0,
+    "max_marks": 10.0,
+    "original_filename": null,
+    "reasoning_text": "No file uploaded (Not submitted).",
+    "student_email": "eve@example.edu",
+    "student_id": 9006,
+    "student_id_str": "9006",
+    "student_name": "Eve",
+    "submission_id": null,
+    "submission_status": "no_submission",
+    "submitted_at": null
+   },
+   {
+    "assignment_id": 9200,
+    "compared_with": 2,
+    "edited_at": null,
+    "edited_by_admin_id": null,
+    "file_type": ".ipynb",
+    "flag_reason": null,
+    "flagged": false,
+    "grade_id": null,
+    "graded_at": null,
+    "manually_edited": false,
+    "marks": null,
+    "max_marks": null,
+    "original_filename": "frank.ipynb",
+    "reasoning_text": null,
+    "student_email": "frank@example.edu",
+    "student_id": 9007,
+    "student_id_str": "9007",
+    "student_name": "Frank",
+    "submission_id": 9305,
+    "submission_status": "pending",
+    "submitted_at": "2026-01-20T00:00:00Z"
+   }
+  ],
+  "status": 200
+ },
+ "teacher people": {
+  "body": {
+   "class_id": 9100,
+   "is_owner": true,
+   "is_teacher": true,
+   "students": [
+    {
+     "avatar_url": null,
+     "email": "alice@example.edu",
+     "enrolled_at": "2026-01-03T00:00:00Z",
+     "id": 9002,
+     "name": "Alice",
+     "student_id_str": "9002"
+    },
+    {
+     "avatar_url": null,
+     "email": "bob@example.edu",
+     "enrolled_at": "2026-01-03T00:00:00Z",
+     "id": 9003,
+     "name": "Bob",
+     "student_id_str": "9003"
+    },
+    {
+     "avatar_url": null,
+     "email": "carol@example.edu",
+     "enrolled_at": "2026-01-03T00:00:00Z",
+     "id": 9004,
+     "name": "Carol",
+     "student_id_str": "9004"
+    },
+    {
+     "avatar_url": null,
+     "email": "dan@example.edu",
+     "enrolled_at": "2026-01-03T00:00:00Z",
+     "id": 9005,
+     "name": "Dan",
+     "student_id_str": "9005"
+    },
+    {
+     "avatar_url": null,
+     "email": "eve@example.edu",
+     "enrolled_at": "2026-01-03T00:00:00Z",
+     "id": 9006,
+     "name": "Eve",
+     "student_id_str": "9006"
+    },
+    {
+     "avatar_url": null,
+     "email": "frank@example.edu",
+     "enrolled_at": "2026-01-03T00:00:00Z",
+     "id": 9007,
+     "name": "Frank",
+     "student_id_str": "9007"
+    }
+   ],
+   "teachers": [
+    {
+     "added_at": "2026-01-02T00:00:00Z",
+     "avatar_url": null,
+     "email": "teacher@example.edu",
+     "id": 9001,
+     "is_owner": true,
+     "name": "Teacher",
+     "role": "owner"
+    }
+   ]
+  },
+  "status": 200
+ }
+}

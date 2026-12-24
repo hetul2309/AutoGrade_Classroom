@@ -158,8 +158,7 @@ def test_calculate_consistency_metrics_edge_cases():
 
 # ── Integration with Grading Parse Result ─────────────────────────────────────
 
-def test_explainability_counterfactual_injected_when_marks_deducted(monkeypatch):
-    monkeypatch.setenv("TRUSTGRADE_ENABLED", "true")
+def test_no_generic_hint_is_appended_to_feedback():
 
     tool_input = {
         "marks": 80.0,
@@ -182,33 +181,5 @@ def test_explainability_counterfactual_injected_when_marks_deducted(monkeypatch)
     )
 
     assert result.marks == 80.0
-    # Explainability check: should have counterfactual section appended
-    assert "💡 What would raise this grade:" in result.reasoning
-
-
-def test_explainability_not_injected_when_trustgrade_disabled(monkeypatch):
-    monkeypatch.setenv("TRUSTGRADE_ENABLED", "false")
-
-    tool_input = {
-        "marks": 80.0,
-        "max_marks": 100.0,
-        "reasoning": "Function logic is complete, but edge case handling is missing.",
-        "flagged": False,
-        "flag_reason": None,
-    }
-
-    class DummyUsage:
-        input_tokens = 50
-        output_tokens = 30
-
-    result = _parse_grade_result(
-        tool_input=tool_input,
-        max_marks=100.0,
-        model="test-model",
-        usage=DummyUsage(),
-        similarity_flag=None,
-    )
-
-    assert result.marks == 80.0
-    # Must NOT have counterfactual appended when TrustGrade is disabled (100% baseline parity)
+    # The model's feedback is stored as written, deductions or not
     assert "💡 What would raise this grade:" not in result.reasoning

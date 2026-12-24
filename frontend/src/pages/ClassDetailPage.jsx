@@ -4,7 +4,7 @@ import {
   Upload, Clock, CheckCircle2, AlertTriangle, Play, Sparkles,
   ChevronDown, ChevronUp, Edit3, Eye, FileText, Calendar, RefreshCw,
   RotateCw, RotateCcw, Save, X, HelpCircle, Send, EyeOff,
-  School, GraduationCap, Shield, UserPlus, Trash2, LogOut
+  School, GraduationCap, Shield, ShieldCheck, UserPlus, Trash2, LogOut
 } from 'lucide-react';
 import {
   getClassDetailsApi,
@@ -21,6 +21,7 @@ import {
   triggerGradingApi,
   recheckAllAssignmentApi,
   recheckSubmissionApi,
+  securityScanApi,
   publishAssignmentResultsApi,
   unpublishAssignmentResultsApi,
   downloadSingleSubmissionApi,
@@ -39,8 +40,8 @@ import SimilarityFlagModal from '../components/SimilarityFlagModal';
 import Toast from '../components/Toast';
 import { checkFileType, describeAllowedTypes, describePeers, getAllowedTypes } from '../fileTypes';
 import LoadingSpinner from '../components/LoadingSpinner';
-import { TrustBadge, ReasoningView, FlagDetailPanel } from '../components/trustgrade';
-import { getTrustgradeStatusApi } from '../services/trustgradeApi';
+import ReasoningCell from '../components/ReasoningCell';
+import { PUBLISHED_TOOLTIP, canScan, csvReason, hasTypedFlags, publishWarning, scanIndicator } from '../gradeDisplay';
 
 import lavenderLoadingSvg from '../assets/lavender_loading.svg';
 import pinkLoadingSvg from '../assets/pink_loading.svg';
@@ -96,6 +97,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
   const [confirmRecheckSub, setConfirmRecheckSub] = useState(null);
   const [confirmRecheckAll, setConfirmRecheckAll] = useState(false);
   const [recheckingAll, setRecheckingAll] = useState(false);
+  const [startingScan, setStartingScan] = useState(false);
   const [quotaError, setQuotaError] = useState(null);
 
   // Refs for tracking active recheck state in async intervals
@@ -124,11 +126,6 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
   const [editingAssignment, setEditingAssignment] = useState(null);
   const [editingGrade, setEditingGrade] = useState(null);
   const [inspectingFlag, setInspectingFlag] = useState(null);
-  const [inspectingTrustGradeSub, setInspectingTrustGradeSub] = useState(null);
-  const [trustgradeEnabled, setTrustgradeEnabled] = useState(false);
-  useEffect(() => {
-    getTrustgradeStatusApi().then(setTrustgradeEnabled);
-  }, []);
   const [expandedRubric, setExpandedRubric] = useState({});
   const [expandedReasoning, setExpandedReasoning] = useState({});
   const [copiedCode, setCopiedCode] = useState(false);
@@ -478,7 +475,9 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
 
     // Immediately show 'processing' status badge on all submitted student rows
     setEvalGrades((prev) =>
-      prev.map((g) => (g.submission_status !== 'no_submission' ? { ...g, submission_status: 'processing' } : g))
+      prev.map((g) => (g.submission_status !== 'no_submission' && g.scan_status !== 'adversarial'
+        ? { ...g, submission_status: 'processing' }
+        : g))
     );
 
     try {
@@ -544,6 +543,21 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       } else {
         setToast({ message: errMsg || 'Grading failed', type: 'error' });
       }
+    }
+  };
+
+  const handleSecurityScan = async () => {
+    if (!selectedAssignmentId) return;
+    setStartingScan(true);
+    try {
+      const res = await securityScanApi(selectedAssignmentId);
+      // Runs in the background; the table's auto-refresh picks up the results
+      setToast({ message: res.message, type: 'success' });
+      await loadEvalGrades(selectedAssignmentId, true);
+    } catch (err) {
+      setToast({ message: err.message || 'Security scan failed to start', type: 'error' });
+    } finally {
+      setStartingScan(false);
     }
   };
 
@@ -623,10 +637,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       const marks = item.marks !== null && item.marks !== undefined ? String(item.marks) : '';
 
       // 4. AI Reason: Reasoning text / similarity flag reason
-      let aiReason = item.reasoning_text || '';
-      if (item.flagged && item.flag_reason) {
-        aiReason = aiReason ? `[Flagged: ${item.flag_reason}] ${aiReason}` : `[Flagged: ${item.flag_reason}]`;
-      }
+      const aiReason = csvReason(item);
 
       return [studentId, emailId, marks, aiReason];
     });
@@ -760,6 +771,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
       {editingGrade && (
         <EditGradeModal
           gradeItem={editingGrade}
+          published={Boolean(assignments.find((a) => a.id === editingGrade.assignment_id)?.results_published)}
           allowedTypes={getAllowedTypes(assignments.find((a) => a.id === editingGrade.assignment_id))}
           onClose={() => setEditingGrade(null)}
           onSaveSuccess={(updatedItem, customMessage) => {
@@ -1425,7 +1437,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
               {/* Recheck All Button */}
               <button
                 onClick={() => setConfirmRecheckAll(true)}
-                disabled={recheckingAll || evalGrades.length === 0}
+                disabled={recheckingAll || evalGrades.length === 0 || Boolean(currentAssignment?.results_published)}
                 className="btn-secondary"
                 style={{
                   padding: '9px 20px',
@@ -1440,7 +1452,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                   cursor: recheckingAll ? 'not-allowed' : 'pointer',
                   transition: 'all 0.2s ease',
                 }}
-                title="Re-evaluate all student submissions using the latest Prompt & Rubric"
+                title={currentAssignment?.results_published ? PUBLISHED_TOOLTIP : 'Re-evaluate all student submissions using the latest Prompt & Rubric'}
               >
                 {recheckingAll ? (
                   <>
@@ -1463,7 +1475,8 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
               <button
                 id="trigger-grading-class-btn"
                 onClick={handleTriggerGrading}
-                disabled={triggering || evalStats.pending === 0}
+                disabled={triggering || evalStats.pending === 0 || Boolean(currentAssignment?.results_published)}
+                title={currentAssignment?.results_published ? PUBLISHED_TOOLTIP : undefined}
                 className="btn-primary"
                 style={{ padding: '9px 18px', fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}
               >
@@ -1483,6 +1496,23 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                   </>
                 )}
               </button>
+
+              {currentAssignment && (
+                <button
+                  id="security-scan-btn"
+                  type="button"
+                  onClick={handleSecurityScan}
+                  disabled={startingScan || currentAssignment.results_published || !evalGrades.some(canScan)}
+                  className="btn-secondary"
+                  style={{ padding: '9px 18px', fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+                  title={currentAssignment.results_published
+                    ? PUBLISHED_TOOLTIP
+                    : 'Optional: check unscanned files for text meant to manipulate the AI grader'}
+                >
+                  <ShieldCheck size={16} />
+                  <span>{startingScan ? 'Starting scan...' : 'Security scan'}</span>
+                </button>
+              )}
 
               {/* Download All Submissions (ZIP) Button */}
               {currentAssignment && (
@@ -1814,7 +1844,10 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
             <div style={{ padding: '14px 18px', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '12px', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
               <AlertTriangle size={20} color="#f59e0b" />
               <span style={{ fontSize: '0.88rem', color: '#fbbf24' }}>
-                <strong>{evalStats.flagged} student submission(s)</strong> flagged for high code similarity with fellow classmates. Partner Student IDs and Email IDs are shown in the AI reasoning below.
+                <strong>{evalStats.flagged} student submission(s)</strong>{' '}
+                {hasTypedFlags(evalGrades)
+                  ? 'flagged for instructor review. The reason is shown in the reasoning column below.'
+                  : 'flagged for high code similarity with fellow classmates. Partner Student IDs and Email IDs are shown in the AI reasoning below.'}
               </span>
             </div>
           )}
@@ -1844,7 +1877,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                     const isNoSub = item.submission_status === 'no_submission' || !item.submission_id;
                     const isThisRechecking =
                       (!isNoSub && recheckingSubId === item.submission_id) ||
-                      (recheckingAll && !isNoSub) ||
+                      (recheckingAll && !isNoSub && item.scan_status !== 'adversarial') ||
                       item.submission_status === 'processing';
 
                     return (
@@ -1881,6 +1914,16 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                               {item.submission_status}
                             </span>
                           )}
+                          {(() => {
+                            const scan = scanIndicator(item, currentAssignment?.results_published);
+                            if (!scan) return null;
+                            const color = { ok: 'var(--text-dim)', bad: '#f87171', warn: '#f59e0b' }[scan.tone];
+                            return (
+                              <div style={{ marginTop: '5px', fontSize: '0.7rem', color, whiteSpace: 'nowrap' }}>
+                                {scan.label}
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         <td style={{ padding: '14px 18px', fontFamily: 'var(--font-mono)', fontWeight: '700' }}>
@@ -1933,38 +1976,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                         </td>
 
                         <td style={{ padding: '14px 18px', maxWidth: '380px' }}>
-                          {trustgradeEnabled ? (
-                            <ReasoningView
-                              reasoning={item.reasoning_text}
-                              flagged={item.flagged}
-                              flagReason={item.flag_reason}
-                              isNoSub={isNoSub}
-                              onInspectSecurity={() => setInspectingTrustGradeSub(item)}
-                            />
-                          ) : item.reasoning_text ? (
-                            <div>
-                              {/* Copy case alert badge if flagged */}
-                              {item.flagged && (
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', padding: '3px 8px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: '700', marginBottom: '6px' }}>
-                                  <AlertTriangle size={12} />
-                                  <span>Copy Case Detected</span>
-                                </div>
-                              )}
-
-                              <div style={{ fontSize: '0.84rem', color: isNoSub ? '#f87171' : item.flagged ? '#fca5a5' : 'var(--text-bright)', lineHeight: '1.45' }}>
-                                {item.reasoning_text}
-                              </div>
-
-                              {/* Additional Flag Reason Inspector if available */}
-                              {item.flag_reason && item.flag_reason !== item.reasoning_text && (
-                                <div style={{ marginTop: '6px', fontSize: '0.78rem', color: 'var(--text-dim)', background: 'rgba(0,0,0,0.25)', padding: '6px 10px', borderRadius: '6px' }}>
-                                  <strong>Details:</strong> {item.flag_reason}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>Awaiting grading</span>
-                          )}
+                          <ReasoningCell item={item} isNoSub={isNoSub} />
                           {!isNoSub && item.compared_with != null && (
                             <div
                               style={{ marginTop: '6px', fontSize: '0.72rem', color: 'var(--text-dim)' }}
@@ -1980,30 +1992,39 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                             {/* Recheck Button */}
                             <button
-                              onClick={() => setConfirmRecheckSub(item)}
-                              disabled={isNoSub || isThisRechecking}
+                              onClick={() => {
+                                if (item.scan_status === 'adversarial') {
+                                  setToast({ message: 'This file is flagged by the security check. Clear the flag with Edit first.', type: 'warning' });
+                                  return;
+                                }
+                                setConfirmRecheckSub(item);
+                              }}
+                              disabled={isNoSub || isThisRechecking || Boolean(currentAssignment?.results_published)}
                               className="btn-secondary"
+                              aria-label="Recheck using the latest prompt and rubric"
                               style={{
                                 padding: '6px 12px',
+                                minHeight: '32px',
                                 fontSize: '0.78rem',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                gap: '6px',
                                 borderColor: isThisRechecking
                                   ? (isLight ? 'rgba(255, 106, 0, 0.45)' : 'rgba(99, 102, 241, 0.45)')
                                   : 'var(--border-subtle)',
                                 color: isNoSub ? 'var(--text-dim)' : 'var(--primary)',
-                                opacity: isNoSub ? 0.4 : 1,
-                                cursor: isNoSub || isThisRechecking ? 'not-allowed' : 'pointer',
+                                opacity: isNoSub || currentAssignment?.results_published ? 0.4 : 1,
+                                cursor: isNoSub || isThisRechecking || currentAssignment?.results_published ? 'not-allowed' : 'pointer',
                                 minWidth: isThisRechecking ? '58px' : 'auto'
                               }}
                               title={
                                 isNoSub
                                   ? 'Cannot recheck: student did not submit a file'
-                                  : isThisRechecking
-                                    ? 'Currently re-evaluating submission...'
-                                    : 'Recheck this student submission with latest prompt & rubric'
+                                  : currentAssignment?.results_published
+                                    ? PUBLISHED_TOOLTIP
+                                    : isThisRechecking
+                                      ? 'Currently re-evaluating submission...'
+                                      : 'Recheck using the latest prompt and rubric'
                               }
                             >
                               {isThisRechecking ? (
@@ -2013,10 +2034,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                                   style={{ width: '16px', height: '16px', display: 'block' }}
                                 />
                               ) : (
-                                <>
-                                  <RotateCcw size={13} />
-                                  <span>Recheck</span>
-                                </>
+                                <RotateCcw size={14} />
                               )}
                             </button>
 
@@ -2024,10 +2042,11 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                             <button
                               onClick={() => setEditingGrade(item)}
                               className="btn-secondary"
-                              style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                              title="Edit"
+                              aria-label="Edit"
+                              style={{ padding: '6px 12px', minHeight: '32px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                             >
-                              <Edit3 size={13} />
-                              <span>Edit</span>
+                              <Edit3 size={14} />
                             </button>
                           </div>
                         </td>
@@ -2137,6 +2156,12 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                   <div><strong>Pending:</strong> <span style={{ color: '#fbbf24' }}>{evalStats.pending}</span></div>
                 </div>
 
+                {publishWarning(evalGrades) && (
+                  <div role="alert" style={{ padding: '12px 16px', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: '10px', marginBottom: '18px', fontSize: '0.86rem', color: 'var(--text-bright)' }}>
+                    {publishWarning(evalGrades)}
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
                   <button onClick={() => setShowPublishModal(false)} disabled={publishingResults} className="btn-ghost" style={{ padding: '8px 16px', fontSize: '0.86rem' }}>
                     Cancel
@@ -2147,7 +2172,7 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
                     className="btn-primary"
                     style={{ padding: '8px 22px', fontSize: '0.86rem', background: 'linear-gradient(135deg, #10b981, #06b6d4)', borderColor: '#10b981', fontWeight: '700' }}
                   >
-                    {publishingResults ? 'Publishing...' : 'Yes, Publish Results'}
+                    {publishingResults ? 'Publishing...' : publishWarning(evalGrades) ? 'Publish anyway' : 'Yes, Publish Results'}
                   </button>
                 </div>
               </div>
@@ -2847,15 +2872,6 @@ export default function ClassDetailPage({ classId, user, onBack, theme = 'light'
         </div>
       )}
 
-      {/* TrustGrade Security & Assessment Inspector Modal */}
-      {trustgradeEnabled && inspectingTrustGradeSub && (
-        <FlagDetailPanel
-          submission={inspectingTrustGradeSub}
-          assignment={currentAssignment}
-          onClose={() => setInspectingTrustGradeSub(null)}
-          theme={theme}
-        />
-      )}
     </div>
   );
 }

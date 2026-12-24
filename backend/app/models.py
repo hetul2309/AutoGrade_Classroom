@@ -357,6 +357,13 @@ class Submission(Base):
         nullable=False,
         index=True,
     )
+    # Security scan: unscanned | clean | adversarial | cleared | error
+    scan_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unscanned", server_default="unscanned"
+    )
+    scan_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    scan_detail: Mapped[str | None] = mapped_column(Text, nullable=True, comment="Teacher only")
+    scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     student: Mapped["Student"] = relationship("Student", back_populates="submissions")
@@ -402,6 +409,9 @@ class Grade(Base):
         Text, nullable=True,
         comment="Explanation if flagged (e.g. 'Cells 3-5 are 92% similar to submission 42')"
     )
+
+    # similarity | adversarial; NULL for unflagged and for grades from before this column
+    flag_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     # Timestamps & audit
     graded_at: Mapped[datetime] = mapped_column(

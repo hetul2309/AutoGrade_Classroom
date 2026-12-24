@@ -59,18 +59,16 @@ def scan_notebook_text(text: str) -> DetectionResult:
         ml_flagged = False
         ml_max_score = 0.0
         try:
-            from app.trustgrade.config import is_trustgrade_enabled
-            if is_trustgrade_enabled():
-                from app.trustgrade.ml_detector import is_injection
-                segments = [seg.strip() for seg in re.split(r"\n\s*\n", text) if len(seg.strip()) >= 15]
-                if not segments and len(text.strip()) >= 15:
-                    segments = [text.strip()]
-                for seg in segments:
-                    flagged, score = is_injection(seg)
-                    if score > ml_max_score:
-                        ml_max_score = score
-                    if flagged:
-                        ml_flagged = True
+            from app.trustgrade.ml_detector import is_injection
+            segments = [seg.strip() for seg in re.split(r"\n\s*\n", text) if len(seg.strip()) >= 15]
+            if not segments and len(text.strip()) >= 15:
+                segments = [text.strip()]
+            for seg in segments:
+                flagged, score = is_injection(seg)
+                if score > ml_max_score:
+                    ml_max_score = score
+                if flagged:
+                    ml_flagged = True
         except Exception as exc:
             logger.warning("TrustGrade ML detector error (failing safe): %s", exc)
 

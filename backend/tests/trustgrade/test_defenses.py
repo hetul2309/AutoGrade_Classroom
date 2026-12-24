@@ -14,7 +14,7 @@ import math
 import pytest
 from unittest.mock import patch
 
-from app.trustgrade.config import is_trustgrade_enabled, get_canary_token
+from app.trustgrade.config import get_canary_token
 from app.trustgrade.sanitizer import sanitize_text, wrap_with_provenance
 from app.trustgrade.detector import scan_notebook_text
 from app.trustgrade.prompt_guard import build_hardened_system_prompt

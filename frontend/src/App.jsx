@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { getCurrentUser, clearAuthSession, getProfileApi } from './api';
+import { API_BASE, getCurrentUser, clearAuthSession, getProfileApi } from './api';
+import { wakeServer } from './serverWake';
 import Navbar from './components/Navbar';
 import LoginPage from './pages/LoginPage';
 import ClassroomPage from './pages/ClassroomPage';
@@ -41,6 +42,11 @@ export default function App() {
   const handleSetTheme = (newTheme) => {
     setTheme(newTheme);
   };
+
+  // Wake the sleeping backend as soon as the app is opened
+  useEffect(() => {
+    wakeServer(API_BASE);
+  }, []);
 
   // Modal States
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);

@@ -3,7 +3,7 @@
  * Centralized API helper with JWT token management and error handling.
  */
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 export function getAuthToken() {
   return localStorage.getItem('token');
@@ -305,6 +305,14 @@ export async function recheckAllAssignmentApi(assignmentId) {
   return apiRequest(`/admin/assignments/${assignmentId}/trigger-grading?direct=true&recheck_all=true`, {
     method: 'POST',
   });
+}
+
+export async function securityScanApi(assignmentId) {
+  return apiRequest(`/admin/assignments/${assignmentId}/security-scan`, { method: 'POST' });
+}
+
+export async function clearSecurityFlagApi(submissionId) {
+  return apiRequest(`/admin/submissions/${submissionId}/clear-security-flag`, { method: 'POST' });
 }
 
 export async function recheckSubmissionApi(submissionId) {

@@ -114,6 +114,43 @@ def score_text(text: str, model_path: Optional[Path] = None) -> float:
         return 0.0
 
 
+def score_text_strict(
+    text: str, model_path: Optional[Path] = None, top: int = 0
+) -> tuple[float, list[str]]:
+    """
+    Probability for the whole of `text` (no truncation) and the `top` n-grams that
+    push it up most (coef x tf-idf). Unlike score_text, any failure raises: a
+    security check must never read a broken model as "clean".
+    """
+    model = _load_model(model_path)
+    if model is None:
+        raise RuntimeError("The injection detector model could not be loaded.")
+
+    vec_cfg = model.get("vectorizer", {})
+    if vec_cfg.get("lowercase", True):
+        text = text.lower()
+    ngram_range = vec_cfg.get("ngram_range", [2, 5])
+    sublinear = vec_cfg.get("sublinear_tf", True)
+    vocab, idf, coef = model["vocabulary"], model["idf"], model["coef"]
+
+    norm_sq = 0.0
+    weighted: list[tuple[float, str]] = []
+    for term, tf in _char_wb_ngrams(text, int(ngram_range[0]), int(ngram_range[1])).items():
+        idx = vocab.get(term)
+        if idx is None:
+            continue
+        value = ((1.0 + math.log(tf)) if sublinear else float(tf)) * idf[idx]
+        norm_sq += value * value
+        weighted.append((value * coef[idx], term))
+
+    norm = math.sqrt(norm_sq) or 1.0
+    score = _sigmoid(sum(w for w, _ in weighted) / norm + float(model["intercept"]))
+    if not math.isfinite(score):
+        raise ValueError("The injection detector returned a non-finite score.")
+    matches = [term for w, term in sorted(weighted, reverse=True)[:top] if w > 0]
+    return score, matches
+
+
 def _is_pure_import(text: str) -> bool:
     lines = [
         ln.strip()

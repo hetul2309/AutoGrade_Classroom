@@ -72,7 +72,9 @@ from app.models import (
     UserNotification,
     UserRole,
 )
+from app.grade_display import ADVERSARIAL, ADVERSARIAL_STATEMENT, SIMILARITY, display_reasoning
 from app.pipeline import run_grading_pipeline
+from app.security_scan import CLEARED, TO_SCAN, reset_scan, run_security_scan
 from app.similarity import SOURCE_TYPES
 from app.submission_processing import NOTEBOOK_TYPE, resolve_file_type
 from app.storage import (
@@ -170,9 +172,8 @@ async def health_check():
 
 @app.get("/trustgrade/status", tags=["TrustGrade"])
 async def get_trustgrade_status(current_user: Student = Depends(get_current_user)):
-    """Returns whether the TrustGrade security and explainability layer is enabled."""
-    from app.trustgrade.config import is_trustgrade_enabled
-    return {"enabled": is_trustgrade_enabled()}
+    """The TrustGrade grader-side defences are always on."""
+    return {"enabled": True}
 
 
 # ── Authentication Helpers ────────────────────────────────────────────────────
@@ -717,6 +718,28 @@ def submission_file_fields(submission: Submission) -> dict:
     """The file name and type shown in AdminGradeItem."""
     name, ext = submission_name_and_type(submission)
     return {"original_filename": name, "file_type": ext}
+
+
+def flag_and_scan_fields(submission: Submission, grade: Optional[Grade]) -> dict:
+    """The flag type, composed reasoning and scan results shown in AdminGradeItem."""
+    return {
+        "flag_type": grade.flag_type if grade else None,
+        "display_reasoning": display_reasoning(grade),
+        "scan_status": submission.scan_status,
+        "scan_score": submission.scan_score,
+        "scan_detail": submission.scan_detail,
+        "scanned_at": submission.scanned_at,
+    }
+
+
+def require_unpublished(assignment: Assignment) -> None:
+    """Published results must not change."""
+    if assignment.results_published:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Results for this assignment are published. Unpublish them before "
+                   "scanning, grading or clearing flags.",
+        )
 
 
 def same_type_peer_counts(submissions) -> dict[int, Optional[int]]:
@@ -2279,6 +2302,7 @@ async def upload_submission(
     # Set after file_path, which clears the previous name when the path changes.
     submission_obj.original_filename = upload.original_filename
     submission_obj.file_type = upload.file_type
+    reset_scan(submission_obj)
 
     await session.commit()
     await session.refresh(submission_obj)
@@ -2320,10 +2344,13 @@ async def get_my_grades(
         )
 
         is_published = bool(sub.assignment and sub.assignment.results_published)
-        # Source file similarity flags are advisory and for teachers only.
+        # Grades with a flag_type are shown to the student with their flag line. For
+        # older grades, source file similarity flags stay for teachers only.
         shown_status = sub.status
+        flag_line = display_reasoning(grade)
         if (
             shown_status == SubmissionStatus.flagged
+            and flag_line is None
             and resolve_file_type(sub.file_type, sub.file_path or "") != NOTEBOOK_TYPE
         ):
             shown_status = SubmissionStatus.graded
@@ -2336,7 +2363,7 @@ async def get_my_grades(
                 status=shown_status.value if is_published else "pending",
                 marks=grade.marks if (grade and is_published) else None,
                 max_marks=grade.max_marks if (grade and is_published) else None,
-                reasoning_text=grade.reasoning_text if (grade and is_published) else None,
+                reasoning_text=(flag_line or grade.reasoning_text) if (grade and is_published) else None,
                 submitted_at=sub.submitted_at,
                 graded_at=grade.graded_at if (grade and is_published) else None,
             )
@@ -2485,6 +2512,7 @@ async def get_assignment_grades_for_admin(
                         submission_id=sub.id,
                         **submission_file_fields(sub),
                         compared_with=peer_counts[sub.id],
+                        **flag_and_scan_fields(sub, grade),
                         student_id=sub.student_id,
                         student_id_str=sub.student.student_id_str if (sub.student and sub.student.student_id_str) else (student.student_id_str if student else None),
                         student_name=sub.student.name if sub.student else student.name,
@@ -2538,6 +2566,7 @@ async def get_assignment_grades_for_admin(
                     submission_id=sub.id,
                     **submission_file_fields(sub),
                     compared_with=peer_counts[sub.id],
+                    **flag_and_scan_fields(sub, grade),
                     student_id=sub.student_id,
                     student_id_str=sub.student.student_id_str if sub.student else None,
                     student_name=sub.student.name if sub.student else "Unknown",
@@ -2693,6 +2722,14 @@ async def edit_grade_manually(
 
     student = await session.get(Student, sub.student_id)
 
+    if grade.flag_type == ADVERSARIAL:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This file is held at 0 by the security check. Use \"Remove flag and "
+                   "grade this file\" first.",
+        )
+    old_flag_reason = grade.flag_reason
+
     # Apply updates
     if payload.marks is not None:
         clamped_marks = max(0.0, min(payload.marks, grade.max_marks))
@@ -2705,12 +2742,18 @@ async def edit_grade_manually(
         grade.flagged = payload.flagged
         if not payload.flagged:
             grade.flag_reason = None
+            grade.flag_type = None
             sub.status = SubmissionStatus.graded
         else:
             sub.status = SubmissionStatus.flagged
 
     if payload.flag_reason is not None:
         grade.flag_reason = payload.flag_reason
+        if grade.flag_type == SIMILARITY:
+            if not grade.flag_reason.strip():
+                grade.flag_type = None
+            elif grade.reasoning_text == old_flag_reason:
+                grade.reasoning_text = grade.flag_reason
 
     grade.manually_edited = True
     grade.edited_by_admin_id = current_user.id
@@ -2724,6 +2767,7 @@ async def edit_grade_manually(
         grade_id=grade.id,
         submission_id=sub.id,
         **submission_file_fields(sub),
+        **flag_and_scan_fields(sub, grade),
         student_id=sub.student_id,
         student_id_str=student.student_id_str if student else None,
         student_name=student.name if student else "Unknown",
@@ -2823,6 +2867,7 @@ async def upload_student_submission_by_teacher(
     # Set after file_path, which clears the previous name when the path changes.
     submission_obj.original_filename = upload.original_filename
     submission_obj.file_type = upload.file_type
+    reset_scan(submission_obj)
 
     await session.commit()
     await session.refresh(submission_obj)
@@ -2835,6 +2880,7 @@ async def upload_student_submission_by_teacher(
         grade_id=None,
         submission_id=submission_obj.id,
         **submission_file_fields(submission_obj),
+        **flag_and_scan_fields(submission_obj, None),
         student_id=student.id,
         student_id_str=student.student_id_str,
         student_name=student.name,
@@ -2882,6 +2928,14 @@ async def recheck_single_submission(
     elif current_user.role != UserRole.admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
+    require_unpublished(assignment)
+    held = HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="This file is flagged by the security check. Clear the flag with Edit first.",
+    )
+    if sub.scan_status == ADVERSARIAL:
+        raise held
+
     # 1. Preprocess the submitted file
     from app.grading import grade_submission
     from app.submission_processing import process_submission
@@ -2903,6 +2957,13 @@ async def recheck_single_submission(
         max_marks=assignment.max_marks,
     )
 
+    # Results may have been published, or the file flagged, while the model was grading
+    await session.refresh(assignment)
+    await session.refresh(sub)
+    require_unpublished(assignment)
+    if sub.scan_status == ADVERSARIAL:
+        raise held
+
     # 4. Save to DB
     grade_stmt = select(Grade).where(Grade.submission_id == sub.id)
     grade_obj = (await session.execute(grade_stmt)).scalar_one_or_none()
@@ -2913,6 +2974,7 @@ async def recheck_single_submission(
         grade_obj.reasoning_text = res.reasoning
         grade_obj.flagged = False
         grade_obj.flag_reason = None
+        grade_obj.flag_type = None
         grade_obj.graded_at = datetime.now(timezone.utc)
         grade_obj.manually_edited = False
     else:
@@ -2937,6 +2999,7 @@ async def recheck_single_submission(
         grade_id=grade_obj.id,
         submission_id=sub.id,
         **submission_file_fields(sub),
+        **flag_and_scan_fields(sub, grade_obj),
         student_id=sub.student_id,
         student_id_str=student.student_id_str if student else None,
         student_name=student.name if student else "Unknown",
@@ -2987,16 +3050,27 @@ async def trigger_grading_pipeline(
     elif current_user.role != UserRole.admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
+    require_unpublished(assignment)
+
+    held = 0  # flagged by the security scan: compared again, never re-graded
     if recheck_all:
-        sub_ids = select(Submission.id).where(Submission.assignment_id == id)
-        # Erase old marks, AI reasoning and flags for every student of this assignment
+        regraded = and_(Submission.assignment_id == id, Submission.scan_status != ADVERSARIAL)
+        flagged_ids = select(Submission.id).where(
+            Submission.assignment_id == id, Submission.scan_status == ADVERSARIAL
+        )
+        held = len((await session.execute(flagged_ids)).scalars().all())
+        # Erase old marks, AI reasoning and flags; security-flagged grades stay at 0
         await session.execute(
-            delete(Grade).where(Grade.submission_id.in_(sub_ids))
+            delete(Grade).where(Grade.submission_id.in_(select(Submission.id).where(regraded)))
         )
         await session.execute(
-            update(Submission)
-            .where(Submission.assignment_id == id)
-            .values(status=SubmissionStatus.pending)
+            update(Submission).where(regraded).values(status=SubmissionStatus.pending)
+        )
+        # Their similarity line, if any, is recomputed by this run
+        await session.execute(
+            update(Grade)
+            .where(Grade.submission_id.in_(flagged_ids), Grade.flag_type == ADVERSARIAL)
+            .values(flag_reason=ADVERSARIAL_STATEMENT)
         )
         await session.commit()
 
@@ -3004,11 +3078,12 @@ async def trigger_grading_pipeline(
     stmt = select(Submission).where(
         Submission.assignment_id == id,
         Submission.status.in_([SubmissionStatus.pending, SubmissionStatus.processing, SubmissionStatus.error]),
+        Submission.scan_status != ADVERSARIAL,
     )
     pending_subs = (await session.execute(stmt)).scalars().all()
     count = len(pending_subs)
 
-    if count == 0:
+    if count == 0 and held == 0:
         return TriggerGradingResponse(
             message="No submissions found to grade for this assignment.",
             assignment_id=id,
@@ -3047,6 +3122,107 @@ async def trigger_grading_pipeline(
             processed_count=count,
             flagged_count=0,
         )
+
+
+# ── Security Scan ─────────────────────────────────────────────────────────────
+
+async def require_assignment_teacher(
+    assignment: Assignment, user: Student, session: AsyncSession
+) -> None:
+    if assignment.class_id:
+        if not await is_user_teacher_or_admin(assignment.class_id, user, session):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    elif user.role != UserRole.admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+
+
+@app.post(
+    "/admin/assignments/{id}/security-scan",
+    response_model=TriggerGradingResponse,
+    tags=["Admin"],
+)
+async def start_security_scan(
+    id: int,
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    current_user: Student = Depends(get_current_user),
+):
+    """
+    Teacher starts the security scan of every unscanned or failed submission. It
+    runs in the background; flagged files get a fixed 0 until the flag is cleared.
+    """
+    assignment = await session.get(Assignment, id)
+    if not assignment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+    await require_assignment_teacher(assignment, current_user, session)
+    require_unpublished(assignment)
+
+    count = (await session.execute(
+        select(func.count(Submission.id)).where(
+            Submission.assignment_id == id, Submission.scan_status.in_(TO_SCAN)
+        )
+    )).scalar() or 0
+    if count:
+        background_tasks.add_task(run_security_scan, id)
+    return TriggerGradingResponse(
+        message=(
+            f"Security scan started for {count} submission(s)." if count
+            else "No submissions left to scan for this assignment."
+        ),
+        assignment_id=id,
+        processed_count=count,
+        flagged_count=0,
+    )
+
+
+@app.post(
+    "/admin/submissions/{id}/clear-security-flag",
+    response_model=AdminGradeItem,
+    tags=["Admin"],
+)
+async def clear_security_flag(
+    id: int,
+    session: AsyncSession = Depends(get_db),
+    current_user: Student = Depends(get_current_user),
+):
+    """
+    Teacher removes a security flag: the placeholder 0 is deleted and the file
+    waits for grading. It is not scanned again until a new file is uploaded.
+    """
+    sub = (await session.execute(
+        select(Submission).where(Submission.id == id).options(selectinload(Submission.grade))
+    )).scalar_one_or_none()
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
+    assignment = await session.get(Assignment, sub.assignment_id)
+    await require_assignment_teacher(assignment, current_user, session)
+    require_unpublished(assignment)
+    if sub.scan_status != ADVERSARIAL:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This submission has no security flag to remove.",
+        )
+
+    if sub.grade:
+        await session.delete(sub.grade)
+    sub.scan_status = CLEARED
+    sub.status = SubmissionStatus.pending
+    await session.commit()
+
+    student = await session.get(Student, sub.student_id)
+    return AdminGradeItem(
+        submission_id=sub.id,
+        **submission_file_fields(sub),
+        **flag_and_scan_fields(sub, None),
+        student_id=sub.student_id,
+        student_id_str=student.student_id_str if student else None,
+        student_name=student.name if student else "Unknown",
+        student_email=student.email if student else "Unknown",
+        assignment_id=sub.assignment_id,
+        max_marks=assignment.max_marks,
+        submission_status=sub.status.value,
+        submitted_at=sub.submitted_at,
+    )
 
 
 # ── System Admin Portal Endpoints ─────────────────────────────────────────────

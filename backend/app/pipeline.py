@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, TypedDict
 
 import anthropic
 from langgraph.graph import END, StateGraph
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -41,6 +41,7 @@ from app.grading import (
     _parse_grade_result,
     grade_with_gemini,
 )
+from app.grade_display import ADVERSARIAL, adversarial_reason, similarity_sentence
 from app.models import Assignment, Grade, Student, Submission, SubmissionStatus
 from app.similarity import (
     SOURCE_TYPES,
@@ -69,6 +70,8 @@ class SubmissionItem(TypedDict, total=False):
     grade_request: Optional[Dict[str, Any]]
     grade_result: Optional[GradeResult]
     error: Optional[str]
+    compare_only: bool  # flagged by the security scan: compared, never sent to the LLM
+    prior_status: SubmissionStatus
 
 
 class PipelineState(TypedDict, total=False):
@@ -93,6 +96,17 @@ class PipelineState(TypedDict, total=False):
     db_session: Optional[AsyncSession]
 
 
+async def _may_write(session: AsyncSession, submission: Submission) -> bool:
+    """
+    False once results are published, or once the security scan has flagged the
+    submission: either can happen while a grading run is under way.
+    """
+    assignment = await session.get(Assignment, submission.assignment_id)
+    if assignment is not None and assignment.results_published is True:
+        return False
+    return submission.scan_status != ADVERSARIAL
+
+
 # ── Helper: save one grade immediately (own short-lived DB session) ──────────
 
 async def _save_one_grade(
@@ -108,7 +122,7 @@ async def _save_one_grade(
     try:
         async with AsyncSessionLocal() as s:
             db_sub = await s.get(Submission, sub_id)
-            if not db_sub:
+            if not db_sub or not await _may_write(s, db_sub):
                 return
 
             if grade_result:
@@ -122,6 +136,7 @@ async def _save_one_grade(
                 row.reasoning_text = grade_result.reasoning
                 row.flagged = grade_result.flagged
                 row.flag_reason = grade_result.flag_reason
+                row.flag_type = grade_result.flag_type
                 row.graded_at = datetime.now(timezone.utc)
                 db_sub.status = (
                     SubmissionStatus.flagged if grade_result.flagged else SubmissionStatus.graded
@@ -168,16 +183,25 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
                 "completed": False,
             }
 
-        # Load submissions (pending, processing, or errored from previous run)
+        if assignment.results_published is True:
+            msg = f"Assignment id={assignment_id} has published results; not grading."
+            logger.warning(msg)
+            return {"errors": errors + [msg], "submissions": [], "completed": False}
+
+        # Load submissions (pending, processing, or errored from previous run),
+        # plus those flagged by the security scan, which are only compared.
         sub_stmt = select(Submission).where(
             Submission.assignment_id == assignment_id,
-            Submission.status.in_([SubmissionStatus.pending, SubmissionStatus.processing, SubmissionStatus.error]),
+            or_(
+                Submission.status.in_([SubmissionStatus.pending, SubmissionStatus.processing, SubmissionStatus.error]),
+                Submission.scan_status == ADVERSARIAL,
+            ),
         )
         sub_res = await session.execute(sub_stmt)
         db_submissions = sub_res.scalars().all()
 
         logger.info(
-            "Found %d pending/processing submission(s) for assignment id=%d",
+            "Found %d submission(s) to grade or compare for assignment id=%d",
             len(db_submissions), assignment_id
         )
 
@@ -190,19 +214,21 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
             "max_marks": assignment.max_marks,
         }
         rows = [
-            (sub.id, sub.student_id, sub.file_path, sub.file_type, getattr(sub, "cloudinary_url", None))
+            (sub.id, sub.student_id, sub.file_path, sub.file_type, getattr(sub, "cloudinary_url", None),
+             sub.scan_status == ADVERSARIAL, sub.status)
             for sub in db_submissions
         ]
 
         # Mark all as processing and commit NOW, so no DB connection is held
         # open during the slow file downloads / processing below.
         for sub in db_submissions:
-            sub.status = SubmissionStatus.processing
+            if sub.scan_status != ADVERSARIAL:
+                sub.status = SubmissionStatus.processing
         await session.commit()
 
         submissions_data: List[SubmissionItem] = []
 
-        for sub_id, student_id, file_path, file_type, cloud_url in rows:
+        for sub_id, student_id, file_path, file_type, cloud_url, compare_only, prior in rows:
             item: SubmissionItem = {
                 "submission_id": sub_id,
                 "student_id": student_id,
@@ -214,6 +240,8 @@ async def preprocess_node(state: PipelineState) -> Dict[str, Any]:
                 "grade_request": None,
                 "grade_result": None,
                 "error": None,
+                "compare_only": compare_only,
+                "prior_status": prior,
             }
 
             path = await ensure_local_file(file_path, cloud_url)
@@ -321,29 +349,16 @@ async def similarity_check_node(state: PipelineState) -> Dict[str, Any]:
         for s in (s for group in groups.values() for s in group):
             st = await session.get(Student, s.student_id)
             if st:
-                student_info_map[s.student_id] = {"name": st.name, "email": st.email}
+                student_info_map[s.student_id] = st.name
 
-    # Map customized flags to each submission with partner student ID and email
+    # Each side's flag names the other student, and nothing more about them
     flag_map: Dict[int, SimilarityFlag] = {}
     for flag in flags:
-        stu_a = student_info_map.get(flag.student_id_a, {"name": "Student A", "email": f"{flag.student_id_a}@dau.ac.in"})
-        stu_b = student_info_map.get(flag.student_id_b, {"name": "Student B", "email": f"{flag.student_id_b}@dau.ac.in"})
+        def explain(partner_id: int) -> str:
+            return similarity_sentence(student_info_map.get(partner_id))
 
-        def explain(partner_id: int, partner: Dict[str, str]) -> str:
-            match = f"{flag.overall_score * 100:.1f}%"
-            if flag.advisory:
-                return (
-                    f"Possible copy, please review (marks not changed): {match} similar to "
-                    f"the submission of {partner['name']} ({partner['email']}, "
-                    f"Student ID {partner_id})."
-                )
-            return (
-                f"Code match of {match} detected with Student ID {partner_id} "
-                f"({partner['name']}, {partner['email']}) across {len(flag.matched_cells)} cell(s)."
-            )
-
-        flag_a = replace(flag, explanation=explain(flag.student_id_b, stu_b))
-        flag_b = replace(flag, explanation=explain(flag.student_id_a, stu_a))
+        flag_a = replace(flag, explanation=explain(flag.student_id_b))
+        flag_b = replace(flag, explanation=explain(flag.student_id_a))
 
         if flag.submission_id_a not in flag_map or flag.overall_score > flag_map[flag.submission_id_a].overall_score:
             flag_map[flag.submission_id_a] = flag_a
@@ -381,7 +396,7 @@ async def build_grading_requests_node(state: PipelineState) -> Dict[str, Any]:
 
     updated_subs: List[SubmissionItem] = []
     for sub in submissions:
-        if sub.get("error") or not sub.get("cleaned_text"):
+        if sub.get("compare_only") or sub.get("error") or not sub.get("cleaned_text"):
             updated_subs.append(sub)
             continue
 
@@ -451,12 +466,13 @@ async def submit_batch_node(state: PipelineState) -> Dict[str, Any]:
         task_desc = state.get("assignment_description", "")
         max_marks = state.get("max_marks", 100.0)
 
-        for i, sub in enumerate(submissions):
+        to_grade = [s for s in submissions if not s.get("compare_only")]
+        for i, sub in enumerate(to_grade):
             if sub.get("error") or not sub.get("cleaned_text"):
                 continue
 
             sid = sub["submission_id"]
-            logger.info("Gemini grading submission %d/%d (id=%d)...", i + 1, len(submissions), sid)
+            logger.info("Gemini grading submission %d/%d (id=%d)...", i + 1, len(to_grade), sid)
 
             # Pacing for Gemini Free Tier (15 RPM)
             if i > 0:
@@ -649,7 +665,7 @@ async def parse_results_node(state: PipelineState) -> Dict[str, Any]:
 
     for sub in submissions:
         # If this submission already encountered an error earlier, retain it
-        if sub.get("error"):
+        if sub.get("compare_only") or sub.get("error"):
             updated_subs.append(sub)
             continue
 
@@ -726,6 +742,24 @@ async def persist_results_node(state: PipelineState) -> Dict[str, Any]:
                 logger.warning("Submission id=%d not found in DB during persist.", sub_id)
                 continue
 
+            if sub.get("compare_only"):
+                # The fixed 0 stays; only a similarity line is added to its reason.
+                flag = sub.get("similarity_flag")
+                assignment = await session.get(Assignment, db_sub.assignment_id)
+                if flag and not (assignment and assignment.results_published is True):
+                    row = (await session.execute(
+                        select(Grade).where(Grade.submission_id == sub_id)
+                    )).scalar_one_or_none()
+                    if row and row.flag_type == ADVERSARIAL:
+                        row.flag_reason = adversarial_reason(flag.explanation)
+                continue
+
+            if not await _may_write(session, db_sub):
+                # Published or flagged during this run: leave the stored result alone.
+                if db_sub.scan_status != ADVERSARIAL and db_sub.status == SubmissionStatus.processing:
+                    db_sub.status = sub.get("prior_status", SubmissionStatus.pending)
+                continue
+
             grade_result: Optional[GradeResult] = sub.get("grade_result")
 
             if grade_result:
@@ -742,6 +776,7 @@ async def persist_results_node(state: PipelineState) -> Dict[str, Any]:
                         reasoning_text=grade_result.reasoning,
                         flagged=grade_result.flagged,
                         flag_reason=grade_result.flag_reason,
+                        flag_type=grade_result.flag_type,
                         graded_at=datetime.now(timezone.utc),
                     )
                     session.add(grade_row)
@@ -751,6 +786,7 @@ async def persist_results_node(state: PipelineState) -> Dict[str, Any]:
                     grade_row.reasoning_text = grade_result.reasoning
                     grade_row.flagged = grade_result.flagged
                     grade_row.flag_reason = grade_result.flag_reason
+                    grade_row.flag_type = grade_result.flag_type
                     grade_row.graded_at = datetime.now(timezone.utc)
 
                 # Set submission status based on flag

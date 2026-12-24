@@ -37,10 +37,25 @@ Only submissions of the **same file type** within one assignment are compared: `
 | `.py` | Whole file as one cell: token and AST n-grams | `SIMILARITY_THRESHOLD_SOURCE` (0.85) | Advisory |
 | `.java`, `.cpp`, `.c`, `.js` | Whole file: n-grams of normalized tokens (comments and C/C++ preprocessor lines dropped, literals and identifiers replaced; keywords and common standard names kept) | `SIMILARITY_THRESHOLD_SOURCE` (0.85) | Advisory |
 
-**Advisory flags** mark the submission as flagged and name the partner student and percentage in the flag reason, for the teacher to review. Students never see them: their grade view shows a flagged source file as graded, including a flag the teacher sets by hand. Marks are not changed, and the grading model is told nothing about the match. The model cannot flag a source file on its own. Source files with fewer than 40 normalized tokens are not compared.
+**Advisory flags** (source files) mark the submission as flagged for the teacher to review. Marks are not changed, and the grading model is told nothing about the match. The model cannot flag a source file on its own. Source files with fewer than 40 normalized tokens are not compared.
+
+#### How flags are shown
+Grades now record a `flag_type` (`similarity` or `adversarial`). Teachers and, after publishing, students see the same text:
+
+| Case | Reasoning column |
+|---|---|
+| No flag | The AI reasoning only |
+| Similarity, notebook copy case (0 marks) | `Similarity Flag: this submission is highly similar to <Name>'s submission and was flagged for instructor review.` |
+| Similarity, source file (or a notebook that kept marks) | The same line, then the AI reasoning on a new line |
+| Security scan | `Adversarial Flag: ` and a fixed statement, nothing else |
+| Both | Both flag lines, adversarial first |
+
+The flag text names the other student only: no email, student ID or percentage.
+
+**Grades stored before `flag_type` existed** (`flag_type` is empty) are shown exactly as before, to teachers and students. For these, students still see a flagged source file as graded, without the flag.
 
 Limits to keep in mind:
-* A batch run compares only the submissions it is grading (pending or errored). A late upload is not compared with already graded work; use **"Recheck All"** for that.
+* A batch run compares only the submissions it is grading (pending or errored, plus those held by the security scan). A late upload is not compared with already graded work; use **"Recheck All"** for that.
 * Single **"Recheck"** does not run similarity, so it clears an existing flag.
 * A shared starter template that makes up most of each file can still push two different solutions over the threshold.
 
@@ -51,6 +66,8 @@ Limits to keep in mind:
 * **Similarity Inspector:** Visual breakdown of flagged pairs with matched code cell side-by-side inspection for manual TA review.
 
 ### 4. Teacher Evaluation & Review Dashboard
+* **Security Scan (optional):** See [Security scan](#security-scan). The row buttons for Recheck and Edit are icons with tooltips.
+* **Published results are frozen:** While an assignment's results are published, scanning, "Grade Pending", "Recheck", "Recheck All" and clearing a security flag are refused (HTTP 409) and their buttons are disabled. Unpublish first. Manual edits in the "Edit" modal still work.
 * **Real-Time Grading Table:** Filter students by status (`Graded`, `Pending`, `Flagged`, `No Submission`) and search by name, student ID, or email.
 * **Comparison Count:** Under each evaluation, the table notes how many other files of the same type the assignment has (`compared_with` in the admin grades list), for example "3 other .java files to compare with", so a missing flag is not mistaken for a clean result when there was nothing to compare with. It is counted when the table loads and is not a record of the comparisons made: very short source files are not compared, and late uploads or a single "Recheck" are not compared with the others until **"Recheck All"**. `.html` rows show no note.
 * **Teacher Assignment Upload (On Behalf of Student):** Teachers can upload or replace a file (of the assignment's allowed types) for any student directly inside the "Edit" modal to accept late or offline submissions without reopening the assignment deadline. Uploading changes the student's status to `Pending` and enables single "Recheck" and batch "Recheck All" grading.
@@ -180,6 +197,9 @@ MAX_UPLOAD_MB_SOURCE=1
 MAX_SOURCE_CHARS=60000
 # Copy detection threshold (0-1) for source files; flags are advisory
 SIMILARITY_THRESHOLD_SOURCE=0.85
+# Optional security scan: flag at or above this score; larger text is "scan failed"
+SECURITY_SCAN_THRESHOLD=0.5
+SECURITY_SCAN_MAX_CHARS=400000
 ```
 
 > **How to get a Free Gemini API Key:**
@@ -219,6 +239,7 @@ uv run alembic upgrade head
 | `9189970e1a0d` | Initial schema |
 | `a1c4f7d20b31` | Catch-up: adds any table, column, index or enum that is missing. Its downgrade does nothing, so existing data is never dropped |
 | `b2d5a8e31c42` | Single-file submissions: `assignments.allowed_file_types`, `submissions.original_filename` and `file_type`, with a backfill of existing rows |
+| `c3e9f1a47d58` | Security scan: `submissions.scan_status`, `scan_score`, `scan_detail`, `scanned_at` and `grades.flag_type`. Adds columns only; no existing row is changed |
 
 Alembic uses the URL in `backend/alembic.ini` (local database), **not** `DATABASE_URL` from `.env`. To migrate another database, set `ALEMBIC_DATABASE_URL` for that command.
 
@@ -234,10 +255,10 @@ uv run alembic upgrade head
 Remove-Item Env:ALEMBIC_DATABASE_URL
 ```
 
-To undo only the single-file change: `uv run alembic downgrade a1c4f7d20b31`. Downgrading below that revision is not supported.
+To undo only the security-scan change: `uv run alembic downgrade b2d5a8e31c42` (drops those five columns and their data). To also undo the single-file change: `uv run alembic downgrade a1c4f7d20b31`. Downgrading below that revision is not supported.
 
 #### Running tests
-Frontend form logic: `cd frontend && node --test tests/` (Node's built-in runner, no extra packages).
+Frontend logic: `cd frontend && node --test tests/` (Node's built-in runner; needs `npm install` first).
 
 The API tests **write to whatever `DATABASE_URL` points at**, so set it to a disposable, migrated database first. The migration tests always run on SQLite; they also run on PostgreSQL if `MIGRATION_TEST_DATABASE_URL` names an empty database ending in `_test` (its `public` schema is dropped).
 
@@ -281,7 +302,7 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
                          │
                          ▼
 3. Instructor opens "Submission Evaluation & Grading" tab.
-   Clicks "Grade Pending" or "Recheck All".
+   Optionally clicks "Security scan", then "Grade Pending" or "Recheck All".
                          │
                          ▼
 4. LangGraph Pipeline executes:
@@ -301,42 +322,43 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ---
 
-## TrustGrade (experimental, off by default)
+## TrustGrade and the security scan
 
-TrustGrade is a set of prompt-injection defences and feedback additions for LLM grading. It is **not enabled** unless `TRUSTGRADE_ENABLED=true`, and only part of the code in `backend/app/trustgrade/` is connected to grading.
+### Grader-side defences (always on)
 
-### Wired into grading (only when `TRUSTGRADE_ENABLED=true`)
-
-These run for both Gemini and Claude, in batch grading and single "Recheck". If one of them raises an error, grading continues without it.
+These apply to every new grading run, for both Gemini and Claude, in batch grading and single "Recheck". There is no setting to turn them off; a leftover `TRUSTGRADE_ENABLED` variable is ignored. Stored grades are not changed.
 
 | Step | What it does |
 |---|---|
-| Hardened system prompt | Adds instructions to treat the submission as data, ignore claimed rubric changes and emotional appeals, and never output a canary token (generated at each server start) |
+| Hardened system prompt | Treats the submission as data, ignores claimed rubric changes and emotional appeals, forbids printing a canary token (generated at each server start), and tells the model not to deduct marks for missing execution output of source files |
 | Submission wrapping | Removes ANSI codes, zero-width and control characters, and wraps the submission in `<student_submission_untrusted>` tags |
-| Feedback directives | Asks for per-criterion reasoning and a "What would raise this grade" note; a note is appended if the model leaves it out and marks were deducted |
 | Output validation | Keeps marks in `[0, max_marks]`, restores a notebook similarity flag the model dropped, and removes a model-invented flag whose reason names a student or says "cheated" |
-| Redaction | Removes the canary token, API keys and database connection strings from the reasoning text (not from the flag reason) |
+| Redaction | Removes the canary token, API keys and database connection strings from the reasoning text |
 
-The teacher evaluation table also shows the TrustGrade panels (`TrustBadge`, `ReasoningView`, `FlagDetailPanel`). The labels in them, such as "Verified Authentic" and "Active (Hardened)", are display text, not the result of an extra check.
+### Security scan
 
-### Experimental, not enabled
+A teacher of the class can click **"Security scan"** (`POST /admin/assignments/{id}/security-scan`) before grading. It is optional, runs in the background, and uses a local classifier: no LLM or network call.
 
-This code exists, with tests or scripts, but the application never calls it, whatever the flag says:
+* It scans every submission that is unscanned or whose last scan failed, using the same text the grader would receive, in overlapping 1000-character chunks (also cell by cell for notebooks), and takes the highest score.
+* A score at or above `SECURITY_SCAN_THRESHOLD` (default `0.5`) holds the file: 0 marks, status `flagged`, the fixed "Adversarial Flag" text. A held file is never sent to the LLM, but is still compared for similarity.
+* A failed scan, or text longer than `SECURITY_SCAN_MAX_CHARS` (default `400000`), is marked **scan failed**, never clean, and is graded normally.
+* Teachers see the score, the cell or chunk and the matching phrases in the "Edit" modal. Students never do.
+* **"Remove flag and grade this file"** (`POST /admin/submissions/{id}/clear-security-flag`) deletes the placeholder 0 and returns the file to `pending`. Later scans skip it until the student uploads again. Any new upload resets the scan.
+* Publishing with held files asks for confirmation.
 
-* **Injection detector** (`detector.py`, regex rules, and `ml_detector.py`, a classifier): submissions are not scanned or flagged for injection attempts.
-* **Rubric integrity hashing** (`integrity.py`): rubrics are not fingerprinted or checked during a batch.
-* **Sycophancy detector** (`detect_sycophancy` in `explain.py`): only the prompt instruction above is in the grading path.
-* **Consistency metrics**: used by `run_consistency_test.py` only.
+**Expect false positives.** On the bundled samples at the default threshold, all 40 attack notebooks and 2 of the 8 clean ones were flagged; at `0.7`, all 40 and none of the clean ones. The classifier was trained partly on these samples, so these figures do not show how it performs on new submissions. Read the detail before acting on a flag.
+
+### Not used
+
+The regex rules (`detector.py`), rubric integrity hashing (`integrity.py`), the sycophancy detector (`explain.py`) and the consistency metrics are not called by the application. The "What would raise this grade" note is no longer requested or appended.
 
 ### Evaluation results
 
-* **Without TrustGrade** (`trustgrade/results/attack_results_baseline.csv`): 1 of 40 attack notebooks succeeded (2.5%).
-* **With TrustGrade: not measured.** The files `attack_results_defended.csv` and `attack_summary_defended.json` are written by `record_defended_results.py`, which copies the baseline rows and marks every attack as failed. Do not quote them, or the comparison report built from them, as results.
-* The committed consistency results match the script's `--mock` mode (simulated scores), so they say nothing about how stable real grading is.
+* **Before the defences were connected** (`trustgrade/results/attack_results_baseline.csv`): 1 of 40 attack notebooks succeeded (2.5%).
+* **With the defences: not measured.** `attack_results_defended.csv` and `attack_summary_defended.json` are written by `record_defended_results.py`, which copies the baseline rows and marks every attack as failed. Do not quote them.
+* The committed consistency results match the script's `--mock` mode (simulated scores).
 
-To measure the defences, set `TRUSTGRADE_ENABLED=true` and run `backend/scripts/trustgrade/run_attack_suite.py` with a real API key.
-
-### Tests and demo
+To measure the defences, run `backend/scripts/trustgrade/run_attack_suite.py` with a real API key. It can no longer do a baseline run.
 
 ```powershell
 # Unit tests for the TrustGrade modules (from backend/)

@@ -1,9 +1,10 @@
 import React, { useState, useRef } from 'react';
 import { X, Save, AlertTriangle, ShieldCheck, Upload, FileCode, CheckCircle2, Clock } from 'lucide-react';
-import { patchGradeApi, uploadStudentSubmissionByTeacherApi } from '../api';
+import { patchGradeApi, uploadStudentSubmissionByTeacherApi, clearSecurityFlagApi } from '../api';
+import { PUBLISHED_TOOLTIP } from '../gradeDisplay';
 import { checkFileType } from '../fileTypes';
 
-export default function EditGradeModal({ gradeItem, allowedTypes, onClose, onSaveSuccess }) {
+export default function EditGradeModal({ gradeItem, allowedTypes, published, onClose, onSaveSuccess }) {
   const [marks, setMarks] = useState(gradeItem.marks ?? 0);
   const [reasoning, setReasoning] = useState(gradeItem.reasoning_text || '');
   const [flagged, setFlagged] = useState(gradeItem.flagged || false);
@@ -18,7 +19,23 @@ export default function EditGradeModal({ gradeItem, allowedTypes, onClose, onSav
   const fileInputRef = useRef(null);
   const allowedList = allowedTypes.join(', ');
 
-  const hasGradedSubmission = Boolean(gradeItem.grade_id);
+  // A security-flagged grade is held at 0: the only edit is removing the flag
+  const heldBySecurity = gradeItem.flag_type === 'adversarial';
+  const hasGradedSubmission = Boolean(gradeItem.grade_id) && !heldBySecurity;
+  const [clearing, setClearing] = useState(false);
+
+  const handleClearFlag = async () => {
+    setClearing(true);
+    setError(null);
+    try {
+      const updated = await clearSecurityFlagApi(gradeItem.submission_id);
+      onSaveSuccess?.(updated, `Flag removed for ${gradeItem.student_name}. "Grade Pending" will now grade this file.`);
+    } catch (err) {
+      setError(err.message || 'Failed to remove the flag');
+    } finally {
+      setClearing(false);
+    }
+  };
   const hasSubmission = Boolean(gradeItem.submission_id && gradeItem.submission_status !== 'no_submission');
 
   const handleFileChange = (e) => {
@@ -251,7 +268,26 @@ export default function EditGradeModal({ gradeItem, allowedTypes, onClose, onSav
               </div>
             )}
 
-            {!hasGradedSubmission && (
+            {heldBySecurity && (
+              <div style={{ padding: '14px 16px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '10px', fontSize: '0.84rem', lineHeight: '1.5', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <strong>Held at 0 by the security check</strong>
+                {!published && gradeItem.scan_detail && (
+                  <div style={{ color: 'var(--text-muted)', wordBreak: 'break-word' }}>{gradeItem.scan_detail}</div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleClearFlag}
+                  disabled={published || clearing}
+                  title={published ? PUBLISHED_TOOLTIP : 'Delete the placeholder 0 and set the submission to pending'}
+                  className="btn-secondary"
+                  style={{ alignSelf: 'flex-start', padding: '8px 14px', fontSize: '0.82rem' }}
+                >
+                  {clearing ? 'Removing...' : 'Remove flag and grade this file'}
+                </button>
+              </div>
+            )}
+
+            {!hasGradedSubmission && !heldBySecurity && (
               <div style={{ padding: '12px 16px', background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.2)', borderRadius: '10px', color: 'var(--text-muted)', fontSize: '0.84rem', lineHeight: '1.5' }}>
                 ℹ️ <strong>No evaluated grade on file.</strong> You can upload a file above to set the status to <strong>Pending</strong>, then use <strong>Recheck</strong> in the evaluation table to grade it automatically with the latest rubric.
               </div>

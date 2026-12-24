@@ -243,3 +243,31 @@ def test_backfill_keeps_existing_values(db):
 
     rows = db.sql("SELECT original_filename, file_type FROM submissions ORDER BY id")
     assert [tuple(row) for row in rows] == [("kept.ipynb", ".ipynb"), (None, ".py")]
+
+
+def test_security_scan_migration_only_adds_columns(db):
+    db.upgrade(STAGE_1)
+    seed_submission(db)
+    db.sql(
+        "INSERT INTO grades (id, submission_id, marks, max_marks, reasoning_text, flagged, "
+        "flag_reason, manually_edited) VALUES (1, 1, 0, 10, 'r', TRUE, 'old reason', FALSE)"
+    )
+    select_old = (
+        "SELECT s.id, s.file_path, s.status, g.marks, g.reasoning_text, g.flagged, g.flag_reason, "
+        "g.graded_at FROM submissions s JOIN grades g ON g.submission_id = s.id"
+    )
+    before = db.sql(select_old)
+
+    for _ in range(2):  # upgrade, downgrade, upgrade again
+        db.upgrade()
+        assert db.schema_differences() == []
+        assert db.sql(select_old) == before
+        assert [tuple(r) for r in db.sql(
+            "SELECT scan_status, scan_score, scan_detail, scanned_at FROM submissions"
+        )] == [("unscanned", None, None, None)]
+        assert [tuple(r) for r in db.sql("SELECT flag_type FROM grades")] == [(None,)]
+
+        db.downgrade(STAGE_1)
+        assert not {"scan_status", "scan_score", "scan_detail", "scanned_at"} & db.columns("submissions")
+        assert "flag_type" not in db.columns("grades")
+        assert db.sql(select_old) == before

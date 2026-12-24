@@ -16,6 +16,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from app import grading
+from app.grade_display import similarity_sentence
 from app.auth import create_access_token
 from app.config import get_settings
 from app.database import AsyncSessionLocal, engine
@@ -252,8 +253,9 @@ async def test_mixed_batch_through_pipeline(world, tmp_path):
                 select(Grade).where(Grade.submission_id == sid))).scalar_one()
             assert (grade.marks, grade.flagged) == (80.0, bool(partner))
             if partner:
-                assert "100.0% similar" in grade.flag_reason
-                assert partner.email in grade.flag_reason
+                assert grade.flag_reason == similarity_sentence(partner.name)
+                assert grade.flag_type == "similarity"
+                assert partner.email not in grade.flag_reason
             else:
                 assert grade.flag_reason is None
 

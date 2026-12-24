@@ -57,8 +57,9 @@ class Settings(BaseSettings):
     # Copy detection: source files at or above this score are flagged for review
     SIMILARITY_THRESHOLD_SOURCE: float = 0.85
 
-    # TrustGrade Feature Flag (Off by default for zero baseline regression)
-    TRUSTGRADE_ENABLED: bool = False
+    # Security scan: score at or above this is flagged; longer texts are not scored
+    SECURITY_SCAN_THRESHOLD: float = 0.5
+    SECURITY_SCAN_MAX_CHARS: int = 400000
 
     model_config = SettingsConfigDict(
         env_file=".env",

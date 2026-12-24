@@ -8,6 +8,7 @@ import pytest
 from app.config import get_settings
 from app.database import engine
 from app.grading import _build_user_prompt, _parse_grade_result
+from app.grade_display import similarity_sentence
 from app.pipeline import similarity_check_node
 from app.similarity import SimilarityFlag, SubmissionText, find_similar_source_pairs
 from app.source_tokenizer import tokenize_source
@@ -271,12 +272,10 @@ async def test_pipeline_flags_each_type_group():
     result = await similarity_check_node({"submissions": subs})
     flags = {s["submission_id"]: s["similarity_flag"] for s in result["submissions"]}
     assert [flags[n].advisory for n in range(1, 7)] == [False, False, True, True, True, True]
-    # Each partner is of the same type, and notebook wording is as before
+    # Each partner is of the same type, and the reason names a student and nothing else
     assert (flags[3].submission_id_a, flags[3].submission_id_b) == (3, 4)
-    assert flags[1].explanation.startswith("Code match of 100.0% detected with Student ID -2 (")
-    assert flags[1].explanation.endswith("across 1 cell(s).")
-    assert flags[3].explanation.startswith("Possible copy, please review (marks not changed): 100.0%")
-    assert "Student ID -4" in flags[3].explanation
+    # These student ids do not exist, so no name is available
+    assert {f.explanation for f in flags.values()} == {similarity_sentence(None)}
     await engine.dispose()
 
 
@@ -301,9 +300,7 @@ def test_notebook_flag_stays_in_the_prompt():
     assert "priya@course.edu" in prompt
 
 
-@pytest.mark.parametrize("trustgrade", ["false", "true"])
-def test_advisory_flag_leaves_the_grade_unchanged(monkeypatch, trustgrade):
-    monkeypatch.setenv("TRUSTGRADE_ENABLED", trustgrade)
+def test_advisory_flag_leaves_the_grade_unchanged():
 
     def grade(flag):
         return _parse_grade_result(
